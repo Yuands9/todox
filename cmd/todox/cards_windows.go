@@ -1,0 +1,256 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+	"todox/internal/todo"
+)
+
+const (
+	workbenchCards = iota
+	panelCards
+	previewCards
+)
+
+type taskCardState struct {
+	drop                ui.FileDropState
+	more, due, reminder bool
+}
+
+func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
+	cards := m.cards[window]
+	if cards == nil {
+		cards = make(map[int64]*taskCardState)
+		m.cards[window] = cards
+	}
+	state := cards[task.ID]
+	if state == nil {
+		state = new(taskCardState)
+		cards[task.ID] = state
+	}
+	border := m.theme.Border
+	if state.drop.Over() {
+		border = m.theme.Ring
+	}
+	card := ui.Column(c).FillWidth().MinWidth(0).PadX(9).PadY(6).Gap(2).Radius(10).
+		Border(1, border).Background(m.theme.Card).DropFiles(&state.drop)
+	card.Children(func() {
+		ui.Row(c.Key("title")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
+			m.cardCheck(c.Key("check"), task)
+			title := ui.Text(c.Key("name"), task.Title).Grow(1).MinWidth(0).Height(27).PadX(4).
+				Radius(6).Bold().Ellipsis().EllipsisTooltip(true).
+				Hit(ui.ID(c.Key("open")), task.Title).Hover(ui.Look{}.Background(m.theme.Hover))
+			if task.State == todo.Done {
+				title.Muted()
+			}
+			if title.Clicked() {
+				c.After(func() { m.openCardTask(task.ID, window, "内容") })
+			}
+			if window == panelCards && task.Source != "" {
+				ui.Text(c.Key("source"), task.Source).FontSize(12).Muted().MaxWidth(64).
+					Ellipsis().EllipsisTooltip(true)
+			}
+			drawMenu := func(menu *ui.MenuItems) { m.cardMenu(c, menu, task, window) }
+			ui.ContextMenu(c.Key("context"), title, drawMenu)
+			more := ui.Button(c.Key("more"), "任务操作").Icon(moreIcon).IconOnly().Ghost().Size(26, 26).
+				Tooltip("任务操作")
+			if more.Clicked() {
+				state.more = !state.more
+			}
+			ui.Menu(c.Key("actions"), more, &state.more, drawMenu)
+		})
+		ui.Row(c.Key("meta")).FillWidth().PadLeft(3).Gap(4).Items(ui.Center).Children(func() {
+			m.cardMetadata(c, task, state, window, narrow)
+		})
+	})
+	if _, paths := state.drop.Dropped(); len(paths) != 0 {
+		m.openCardTask(task.ID, window, "附件")
+		if m.draft != nil && m.draft.task.ID == task.ID {
+			m.addPaths(m.draft, paths)
+		}
+	}
+}
+
+func (m *model) cardCheck(c ui.C, task todo.Task) {
+	switch {
+	case task.State == todo.Done:
+		ui.Button(c, "已完成").Icon(checkIcon).IconOnly().Ghost().Disabled(true).Size(25, 26)
+	case task.Archived:
+		ui.Row(c).Size(25, 26)
+	default:
+		if ui.Button(c, "完成任务").Icon(taskCircleIcon).IconOnly().Ghost().Size(25, 26).
+			Tooltip("完成任务").Clicked() {
+			c.After(func() { m.setState(task, todo.Done, 0) })
+		}
+	}
+}
+
+func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool) {
+	color := m.theme.MutedForeground
+	if task.State == todo.Active && !task.Archived {
+		color = m.theme.Ring
+	}
+	ui.Text(c.Key("state"), m.taskStateLabel(task)).FontSize(12).Color(color).MinWidth(0).MaxWidth(96).
+		Ellipsis().EllipsisTooltip(true)
+	if task.State == todo.Done && task.CompletedAt != 0 {
+		at := time.Unix(task.CompletedAt, 0).Local()
+		if m.tab == "记录" && window == workbenchCards {
+			ui.Text(c.Key("date"), at.Format("15:04")).PadX(4).FontSize(12).Muted()
+		} else {
+			ui.Text(c.Key("date"), at.Format("01-02 15:04")).PadX(4).FontSize(12).Muted()
+		}
+	} else if task.Due != "" {
+		due := task.Due
+		if narrow || window == panelCards {
+			if date, err := time.Parse(todo.DateLayout, due); err == nil {
+				due = date.Format("01-02")
+			}
+		}
+		if task.Archived || task.State == todo.Done {
+			ui.Text(c.Key("date"), due).PadX(4).FontSize(12).Muted()
+		} else {
+			chip := m.cardChip(c.Key("due"), due, calendarIcon, "交付日期 "+task.Due)
+			now := time.Now()
+			if task.IsToday(now) && task.Due < now.Format(todo.DateLayout) {
+				chip.Color(m.theme.Danger)
+			}
+			if chip.Clicked() {
+				state.due = !state.due
+			}
+			ui.Menu(c.Key("dueMenu"), chip, &state.due, func(menu *ui.MenuItems) {
+				m.dueMenu(c, menu, task, window)
+			})
+		}
+	}
+	if narrow {
+		return
+	}
+	if task.ReminderAt != 0 && !task.Archived && task.State != todo.Done {
+		at := time.Unix(task.ReminderAt, 0).Local()
+		chip := m.cardChip(c.Key("reminder"), at.Format("01-02 15:04"), clockIcon, "提醒 "+at.Format(todo.TimestampLayout))
+		if chip.Clicked() {
+			state.reminder = !state.reminder
+		}
+		ui.Menu(c.Key("reminderMenu"), chip, &state.reminder, func(menu *ui.MenuItems) {
+			m.reminderMenu(c, menu, task, window)
+		})
+	}
+	if task.StepCount > 0 {
+		label := fmt.Sprintf("%d/%d", task.DoneStepCount, task.StepCount)
+		if m.cardChip(c.Key("steps"), label, stepsIcon, "步骤 "+label).Clicked() {
+			c.After(func() { m.openStepDialog(task.ID) })
+		}
+	}
+	if task.AttachmentCount > 0 {
+		if m.cardChip(c.Key("files"), fmt.Sprint(task.AttachmentCount), attachmentIcon,
+			fmt.Sprintf("%d 个附件", task.AttachmentCount)).Clicked() {
+			c.After(func() { m.openCardTask(task.ID, window, "附件") })
+		}
+	}
+	if task.Source != "" && window != panelCards {
+		ui.Text(c.Key("source"), task.Source).Grow(1).MinWidth(0).FontSize(12).Muted().
+			PadLeft(3).Ellipsis().EllipsisTooltip(true)
+	}
+}
+
+func (m *model) cardChip(c ui.C, text string, icon gfx.Icon, tooltip string) ui.Box {
+	return ui.Button(c, text).Icon(icon).Ghost().Small().FontSize(12).Height(23).PadX(5).
+		Radius(6).Background(m.theme.Muted).Tooltip(tooltip)
+}
+
+func (m *model) openCardTask(id int64, window int, section string) {
+	if !m.openTask(id) {
+		return
+	}
+	m.draft.section = section
+	if window == previewCards {
+		m.switchWindow(true, nil)
+	}
+}
+
+type taskAction struct {
+	label string
+	run   func()
+}
+
+func (m *model) nextTaskStage(task todo.Task) (todo.Stage, string, bool) {
+	index, label := 0, "开始任务"
+	switch task.State {
+	case todo.Active:
+		index, label = slices.IndexFunc(m.stages, func(stage todo.Stage) bool { return stage.ID == task.StageID })+1, "下一阶段"
+	case todo.Paused:
+		index, label = max(0, slices.IndexFunc(m.stages, func(stage todo.Stage) bool { return stage.ID == task.StageID })), "恢复进行"
+	case todo.Done:
+		return todo.Stage{}, "", false
+	}
+	if index >= len(m.stages) {
+		return todo.Stage{}, "", false
+	}
+	return m.stages[index], label, true
+}
+
+func (m *model) taskActions(task todo.Task) []taskAction {
+	if task.Archived {
+		return []taskAction{{"恢复归档", func() { m.archiveTask(task, false) }}}
+	}
+	var actions []taskAction
+	stageIndex := slices.IndexFunc(m.stages, func(stage todo.Stage) bool { return stage.ID == task.StageID })
+	if task.State != todo.Done {
+		if next, label, ok := m.nextTaskStage(task); ok {
+			actions = append(actions, taskAction{label, func() { m.setState(task, todo.Active, next.ID) }})
+		}
+		actions = append(actions, taskAction{"完成任务", func() { m.setState(task, todo.Done, 0) }})
+	}
+	if task.State == todo.Active || task.State == todo.Done {
+		actions = append(actions, taskAction{"退回一步", func() {
+			switch {
+			case task.State == todo.Done && stageIndex >= 0:
+				m.setState(task, todo.Active, m.stages[stageIndex].ID)
+			case task.State == todo.Active && stageIndex > 0:
+				m.setState(task, todo.Active, m.stages[stageIndex-1].ID)
+			default:
+				m.setState(task, todo.Pending, 0)
+			}
+		}})
+	}
+	if task.State == todo.Pending || task.State == todo.Active {
+		actions = append(actions, taskAction{"搁置任务", func() { m.setState(task, todo.Paused, 0) }})
+	}
+	return append(actions, taskAction{"归档任务", func() { m.archiveTask(task, true) }})
+}
+
+func (m *model) cardMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window int) {
+	menu.WidthRange(154, 210)
+	menu.RowHeight(27)
+	if menu.Item("编辑任务").Clicked() {
+		c.After(func() { m.openCardTask(task.ID, window, "内容") })
+	}
+	if task.StepCount > 0 && menu.Item("查看步骤").Clicked() {
+		c.After(func() { m.openStepDialog(task.ID) })
+	}
+	if task.AttachmentCount > 0 && menu.Item("查看附件").Clicked() {
+		c.After(func() { m.openCardTask(task.ID, window, "附件") })
+	}
+	if !task.Archived && task.State != todo.Done {
+		menu.Sub("交付日期", func(sub *ui.MenuItems) { m.dueMenu(c, sub, task, window) })
+		menu.Sub("提醒时间", func(sub *ui.MenuItems) { m.reminderMenu(c, sub, task, window) })
+	}
+	menu.Separator()
+	for _, action := range m.taskActions(task) {
+		if menu.Item(action.label).Clicked() {
+			c.After(action.run)
+		}
+	}
+	menu.Separator()
+	if menu.Item("删除任务…").Destructive().Clicked() {
+		c.After(func() {
+			if m.openTask(task.ID) {
+				m.draft.section, m.confirmDelete = "状态", true
+			}
+		})
+	}
+}

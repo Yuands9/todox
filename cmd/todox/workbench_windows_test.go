@@ -1,0 +1,263 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+	"todox/internal/todo"
+)
+
+func TestTaskPrimaryButtonsAlign(t *testing.T) {
+	for _, width := range []int{660, 410} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部"}
+			page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
+				m.page(c, width == 410)
+			}})
+			session, err := headless.Open(ui.Configure(page, app.Config{Width: width, Height: 500}), nil, headless.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			buttonBounds := func(label string) gfx.Rect {
+				t.Helper()
+				for _, hit := range session.Snapshot().Hits {
+					if hit.Label == label {
+						return hit.Bounds
+					}
+				}
+				t.Fatalf("missing %q button", label)
+				return gfx.Rect{}
+			}
+			create := buttonBounds("新建任务")
+			if err := session.ClickLabel("新建任务"); err != nil {
+				t.Fatal(err)
+			}
+			if save := buttonBounds("保存任务"); save != create || save.Width != 108 || save.Height != 34 {
+				t.Fatalf("create and save are not aligned: create %+v, save %+v", create, save)
+			}
+		})
+	}
+}
+
+func TestGeneralTaskSort(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m := &model{store: store, settings: todo.DefaultSettings(), theme: seriesTheme(false), tasks: []todo.Task{
+		{ID: 1, Due: "2026-12-01", CreatedAt: 1},
+		{ID: 2, CreatedAt: 3},
+		{ID: 3, Due: "2026-12-03", CreatedAt: 2},
+		{ID: 4, Urgent: true, CreatedAt: 1},
+		{ID: 5, State: todo.Done, CreatedAt: 3, CompletedAt: 5},
+		{ID: 6, State: todo.Done, CreatedAt: 1, CompletedAt: 6},
+	}}
+	form := &settingsForm{section: settingsGeneral, value: m.settings}
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
+		ui.Column(c).FillWidth().Children(func() { m.settingsSection(c, form, true) })
+	}})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 372, Height: 240}), nil, headless.Options{Strict: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	check := func(label string, due bool, pending []int64) {
+		t.Helper()
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := store.Settings()
+		if err != nil || settings.SortByDue != due {
+			t.Fatalf("%q did not persist: %+v, %v", label, settings.SortByDue, err)
+		}
+		taskIDs := func(tasks []todo.Task) []int64 {
+			var ids []int64
+			for _, task := range tasks {
+				ids = append(ids, task.ID)
+			}
+			return ids
+		}
+		if actual := taskIDs(m.previewTasks()); !slices.Equal(actual, pending) {
+			t.Fatalf("floating preview ordered tasks as %v, want %v", actual, pending)
+		}
+		want := append(slices.Clone(pending), 6, 5)
+		if actual := taskIDs(m.visibleTasks("全部", time.Now())); !slices.Equal(actual, want) {
+			t.Fatalf("workbench ordered tasks as %v, want %v", actual, want)
+		}
+	}
+	check("交付时间", true, []int64{4, 1, 3, 2})
+	check("添加时间", false, []int64{4, 2, 3, 1})
+}
+
+func TestPaintTaskViews(t *testing.T) {
+	now := time.Now()
+	day := now.Format(todo.DateLayout)
+	m := &model{theme: seriesTheme(false), filter: "今日", tab: "列表", calendarMonth: now, calendarDay: now,
+		stages: []todo.Stage{{ID: 1, Name: "处理中"}},
+		tasks: []todo.Task{
+			{ID: 1, Title: "今日交付一", Due: day, StepCount: 2, DoneStepCount: 1, AttachmentCount: 1, ReminderAt: now.Unix()},
+			{ID: 2, Title: "今日交付二", Due: day, Source: "工作"},
+			{ID: 3, Title: "今日开始", State: todo.Active, StageID: 1, StartedOn: day},
+			{ID: 4, Title: "已完成", State: todo.Done, CompletedAt: now.Unix(), Archived: true},
+		},
+	}
+	if tasks := m.visibleTasks("记录", now); len(tasks) != 1 || tasks[0].ID != 4 {
+		t.Fatalf("current list filter hid completion history: %#v", tasks)
+	}
+	paint := func(view func(ui.C), width, height float32) {
+		page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: view})
+		canvas := new(gfx.Canvas)
+		canvas.BeginFrame()
+		page.Draw(canvas, gfx.Rect{Width: width, Height: height}, view)
+		canvas.EndFrame()
+	}
+	for _, tab := range []string{"列表", "看板", "日历", "记录"} {
+		t.Run(tab, func(t *testing.T) {
+			m.tab = tab
+			paint(func(c ui.C) { m.page(c, false) }, 660, 510)
+		})
+	}
+	t.Run("快捷面板", func(t *testing.T) {
+		paint(func(c ui.C) { m.page(c, true) }, 410, 500)
+	})
+	t.Run("浮球预览", func(t *testing.T) {
+		paint(m.previewView, previewWidth, 132)
+	})
+	t.Run("浮球设置", func(t *testing.T) {
+		m.settingsDraft = &settingsForm{section: settingsBall, value: todo.DefaultSettings()}
+		paint(func(c ui.C) { m.page(c, false) }, 660, 510)
+		paint(func(c ui.C) { m.page(c, true) }, 410, 500)
+		m.settingsDraft = nil
+	})
+	t.Run("设置分类", func(t *testing.T) {
+		for _, section := range settingSections {
+			m.settingsDraft = &settingsForm{section: section.name, value: todo.DefaultSettings()}
+			paint(func(c ui.C) { m.page(c, false) }, 660, 480)
+			paint(func(c ui.C) { m.page(c, true) }, 410, 500)
+		}
+		m.settingsDraft = nil
+	})
+	t.Run("任务编辑", func(t *testing.T) {
+		m.draft = &taskForm{task: m.tasks[0]}
+		for _, section := range []string{"内容", "排期", "步骤", "附件", "状态"} {
+			m.draft.section = section
+			paint(func(c ui.C) { m.page(c, true) }, 410, 500)
+		}
+		m.draft = nil
+	})
+	t.Run("卡片弹层", func(t *testing.T) {
+		m.quick = newDateDialog(m.tasks[0], false)
+		paint(func(c ui.C) { m.page(c, true) }, 410, 460)
+		m.quick = newDateDialog(m.tasks[0], true)
+		paint(func(c ui.C) { m.page(c, true) }, 410, 460)
+		m.quick = &taskDialog{open: true, title: "任务步骤", task: todo.Task{
+			Steps: []todo.Step{{Position: 0, Title: "一"}, {Position: 2, Title: "二"}},
+		}}
+		paint(func(c ui.C) { m.page(c, true) }, 410, 460)
+	})
+}
+
+func TestBallAppearancePicker(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if material, eyes := settings.BallAppearanceKeys(); err != nil || material != "classic" || eyes != "a" {
+		t.Fatalf("default ball appearance: %q, %q, %v", material, eyes, err)
+	}
+	settings.BallMaterial, settings.BallStyle = "cake", "c"
+	if material, eyes := settings.BallAppearanceKeys(); material != "classic" || eyes != "c" {
+		t.Fatalf("legacy appearance was not migrated: %q, %q", material, eyes)
+	}
+	form := &settingsForm{section: settingsBall, value: settings}
+	form.value.Theme = "light"
+	m := &model{store: store, settings: settings, settingsDraft: form, theme: seriesTheme(false)}
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
+		ui.Column(c).FillWidth().Gap(8).Children(func() { m.ballAppearancePicker(c, form, true) })
+	}})
+	config := app.Config{Width: 372, Height: 360, OnPointer: func(event gfx.PointerEvent) gfx.EventResult {
+		return m.trackBallPreview(nil, true, event)
+	}}
+	session, err := headless.Open(ui.Configure(page, config), nil, headless.Options{Strict: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	preview := form.ballPreview(true)
+	for _, step := range []struct{ label, material, eyes string }{
+		{"月白", "pearl", "c"},
+		{"B 弧线眼", "pearl", "b"},
+		{"经典", "classic", "b"},
+		{"A 豆眼", "classic", "a"},
+	} {
+		if err := session.ClickLabel(step.label); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := store.Settings()
+		if err != nil || saved.BallMaterial != step.material || saved.BallEyes != step.eyes ||
+			form.value.BallMaterial != step.material || form.value.BallEyes != step.eyes ||
+			preview.appearance != m.ballAppearance() {
+			t.Fatalf("choosing %q did not save and display its combination: %q, %q, %v", step.label, saved.BallMaterial, saved.BallEyes, err)
+		}
+		if saved.Theme != settings.Theme || form.value.Theme != "light" {
+			t.Fatal("choosing a ball appearance changed an unrelated setting")
+		}
+	}
+	for _, hit := range session.Snapshot().Hits {
+		if hit.Label == "浮球搭配预览" {
+			bounds := hit.Bounds
+			if err := session.Move(bounds.X+bounds.Width/2, bounds.Y+bounds.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			if preview.target != hit.ID || preview.entered.IsZero() {
+				t.Fatal("the combined preview did not receive hover")
+			}
+			return
+		}
+	}
+	t.Fatal("the combined preview is missing")
+}
+
+func TestBallAnimationSwitchPersists(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SetJSON("app", map[string]any{"theme": "dark"}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := store.Settings()
+	if err != nil || !settings.BallAnimations || settings.Theme != "dark" {
+		t.Fatalf("older settings should default to ball animations enabled: %+v, %v", settings, err)
+	}
+	m := &model{store: store, settings: settings, theme: seriesTheme(false)}
+	form := &settingsForm{value: settings}
+	form.ballOpacity.Value = float32(settings.BallOpacity)
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles,
+		View: func(c ui.C) { m.ballSettings(c, form, false) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 780, Height: 700}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, enabled := range []bool{false, true} {
+		if err := session.ClickLabel("浮球动画"); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := store.Settings()
+		if err != nil || saved.BallAnimations != enabled || m.settings.BallAnimations != enabled || saved.Theme != "dark" {
+			t.Fatalf("ball animation switch did not save %t: %+v, %v", enabled, saved, err)
+		}
+	}
+}
