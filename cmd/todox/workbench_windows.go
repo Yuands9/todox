@@ -235,22 +235,16 @@ func (m *model) taskList(c ui.C, compact bool) {
 				m.listFilters(c.Key("filters"), now)
 			}
 			content := c.Key(view).Key(filter)
+			if view == "列表" || view == "记录" {
+				m.workspaceTaskRows(content, tasks, filter, view, now, false)
+				return
+			}
 			ui.Scroll(content).Grow(1).MinWidth(0).FillHeight().Gap(8).Children(func() {
 				switch view {
-				case "列表":
-					m.listHeading(content.Key("title"), filter, len(tasks))
-					if filter == "今日" && len(tasks) > 0 {
-						m.todayCards(content, tasks, now, compact)
-					} else {
-						m.listCards(content, tasks, compact)
-					}
 				case "看板":
 					m.board(content, tasks)
 				case "日历":
 					m.calendar(content, tasks)
-				case "记录":
-					m.listHeading(content.Key("title"), "完成记录", len(tasks))
-					m.historyCards(content, tasks, now)
 				}
 			})
 		})
@@ -375,25 +369,6 @@ func (m *model) taskStateLabel(task todo.Task) string {
 		}
 	}
 	return stateLabel(task.State)
-}
-
-func (m *model) listCards(c ui.C, tasks []todo.Task, compact bool) {
-	if len(tasks) == 0 {
-		ui.Column(c).FillWidth().MinHeight(144).Center().Gap(6).Children(func() {
-			ui.Text(c, "没有符合条件的待办").Bold().FontSize(14)
-			if len(m.tasks) == 0 {
-				ui.Text(c, "新建任务，或直接拖入文件和截图。").Muted()
-			}
-		})
-		return
-	}
-	window := workbenchCards
-	if compact {
-		window = panelCards
-	}
-	for _, task := range tasks {
-		m.taskCard(c.KeyInt(int(task.ID)), task, window, false)
-	}
 }
 
 func (m *model) board(c ui.C, tasks []todo.Task) {
@@ -577,7 +552,7 @@ func (m *model) setDue(id int64, key string) bool {
 			}
 			m.undoSchedule = &scheduleChange{ID: id, Before: task.Due, After: key}
 			m.syncDraftDue(id, key)
-			m.reload()
+			m.refreshTask(id)
 			return true
 		}
 	}
@@ -591,7 +566,7 @@ func (m *model) undoScheduling() {
 		if task.ID == change.ID && task.Due == change.After {
 			if m.report(m.store.Schedule(change.ID, change.Before), "已撤销这次排期") {
 				m.syncDraftDue(change.ID, change.Before)
-				m.reload()
+				m.refreshTask(change.ID)
 			}
 			return
 		}
@@ -626,7 +601,11 @@ func (m *model) setState(task todo.Task, state todo.State, stageID int64) {
 				m.draft.task.StageID = stageID
 			}
 		}
-		m.reload()
+		if task.Repeat != todo.NoRepeat && state == todo.Done {
+			m.reload()
+		} else {
+			m.refreshTask(task.ID)
+		}
 		m.reschedule()
 	}
 }

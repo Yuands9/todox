@@ -152,7 +152,7 @@ func (m *model) notifyTask(task todo.Task, now time.Time) {
 		if m.ball != nil {
 			m.ball.React(desktop.BallReminder)
 		}
-		m.reload()
+		m.refreshTask(task.ID)
 	}
 }
 
@@ -204,7 +204,7 @@ func (m *model) setReminder(id int64, at time.Time, message string) bool {
 		}
 		m.draft.originalReminder = m.draft.remindAt
 	}
-	m.reload()
+	m.refreshTask(id)
 	m.reschedule()
 	return true
 }

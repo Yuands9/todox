@@ -29,6 +29,7 @@ type taskForm struct {
 	task, original             todo.Task
 	section                    string
 	remindAt, originalReminder string
+	literalTitle               string
 	aiText                     string
 	aiOpen                     bool
 	aiSetup                    bool
@@ -36,7 +37,6 @@ type taskForm struct {
 	aiRunning                  *taskAIRequest
 	showSchedule               bool
 	attachmentImages           map[attachmentImageKey]attachmentPreview
-	attachmentLoading          *attachmentPreviewLoad
 	imageViewer                *attachmentImageViewer
 	textFields                 [3]gfx.ID
 	textGesture                taskTextGesture
@@ -80,6 +80,9 @@ func (m *model) openTask(id int64) bool {
 		form.remindAt = time.Unix(task.ReminderAt, 0).Local().Format(todo.TimestampLayout)
 		form.originalReminder = form.remindAt
 	}
+	if m.draft != nil {
+		m.closeAttachmentImage(m.draft)
+	}
 	m.draft, m.settingsDraft = form, nil
 	m.quick = nil
 	m.confirmDelete, m.confirmDiscard = false, false
@@ -100,6 +103,9 @@ func (m *model) closeDraft() {
 func (m *model) dismissDraft() {
 	if m.draft != nil && m.draft.aiRunning != nil {
 		m.draft.aiRunning.cancel()
+	}
+	if m.draft != nil {
+		m.closeAttachmentImage(m.draft)
 	}
 	m.draft = nil
 	m.confirmDelete, m.confirmDiscard, m.quitPending = false, false, false
@@ -125,7 +131,7 @@ func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResul
 	case m.settingsDraft != nil:
 		m.requestCloseSettings()
 	case m.draft != nil && m.draft.imageViewer != nil:
-		m.draft.imageViewer = nil
+		m.closeAttachmentImage(m.draft)
 	case m.draft != nil && m.draft.aiSetup:
 		m.draft.aiSetup, m.draft.aiPending = false, nil
 	case m.confirmDelete || m.confirmDiscard:
@@ -238,6 +244,7 @@ func (m *model) taskView(c ui.C, compact bool) {
 				m.formSection(c.Key("details"), "任务内容", func() {
 					ui.Text(c, "标题").Muted().FontSize(12)
 					m.taskTextArea(c.Part("title"), form, taskTitleField, "标题", "需要做什么？", 48)
+					m.quickEntryView(c.Part("quick-entry"), form)
 					ui.Text(c, "来源").Muted().FontSize(12)
 					m.taskTextArea(c.Part("source"), form, taskSourceField, "来源", "例如 工作、生活或学习", 40)
 					ui.Text(c, "备注").Muted().FontSize(12)
@@ -279,7 +286,7 @@ func (m *model) deleteTask(id int64) bool {
 		}
 	}
 	m.report(nil, "已删除任务")
-	m.reload()
+	m.forgetTask(id)
 	m.reschedule()
 	return true
 }
@@ -345,8 +352,12 @@ func repeatLabel(repeat todo.Repeat) string {
 func (m *model) saveTask(form *taskForm) {
 	now := time.Now()
 	task := form.task
+	reminder := form.remindAt
+	if entry, ok := form.quickEntry(now); ok {
+		applyQuickEntry(&task, &reminder, entry)
+	}
 	task.ReminderAt = 0
-	if reminder := strings.TrimSpace(form.remindAt); reminder != "" {
+	if reminder = strings.TrimSpace(reminder); reminder != "" {
 		at, err := time.ParseInLocation(todo.TimestampLayout, reminder, now.Location())
 		if err != nil {
 			m.fail(errors.New("提醒时间格式应为 YYYY-MM-DD HH:MM"))
@@ -354,14 +365,15 @@ func (m *model) saveTask(form *taskForm) {
 		}
 		task.ReminderAt = at.Unix()
 	}
-	if _, err := m.store.Save(task, now); err != nil {
+	id, err := m.store.Save(task, now)
+	if err != nil {
 		m.fail(err)
 		return
 	}
 	quit := m.quitPending
 	m.dismissDraft()
 	m.report(nil, "已保存任务")
-	m.reload()
+	m.refreshTask(id)
 	m.reschedule()
 	if quit {
 		m.application.Quit()
@@ -389,7 +401,7 @@ func (m *model) archiveTask(task todo.Task, value bool) {
 		if m.draft != nil && m.draft.task.ID == task.ID {
 			m.draft.task.Archived = value
 		}
-		m.reload()
+		m.refreshTask(task.ID)
 		m.reschedule()
 	}
 }

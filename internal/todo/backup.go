@@ -49,6 +49,27 @@ func (store *Store) StorageUsage() (database, backups int64, err error) {
 	return database, backups, err
 }
 
+type StorageDetails struct {
+	Database, Backups, Attachments, Reclaimable int64
+}
+
+func (store *Store) StorageDetails() (StorageDetails, error) {
+	var details StorageDetails
+	var err error
+	details.Database, details.Backups, err = store.StorageUsage()
+	queryErr := store.db.QueryRow(`
+		SELECT (SELECT COALESCE(SUM(length(data)),0) FROM attachments),
+			(SELECT freelist_count FROM pragma_freelist_count) *
+			(SELECT page_size FROM pragma_page_size)
+	`).Scan(&details.Attachments, &details.Reclaimable)
+	return details, errors.Join(err, queryErr)
+}
+
+func (store *Store) CompactStorage(ctx context.Context) error {
+	_, err := store.db.ExecContext(ctx, `VACUUM`)
+	return err
+}
+
 type BackupInfo struct {
 	Format      int       `json:"format"`
 	CreatedAt   time.Time `json:"created_at"`

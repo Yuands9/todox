@@ -14,17 +14,17 @@ import (
 )
 
 type storageUsage struct {
-	ready             bool
-	database, backups int64
-	problem           string
+	todo.StorageDetails
+	ready   bool
+	problem string
 }
 
 func (m *model) loadStorageUsage(form *settingsForm) {
 	if m.store == nil {
 		return
 	}
-	database, backups, err := m.store.StorageUsage()
-	form.storage = storageUsage{ready: true, database: database, backups: backups}
+	details, err := m.store.StorageDetails()
+	form.storage = storageUsage{ready: true, StorageDetails: details}
 	if err != nil {
 		form.storage.problem = err.Error()
 	}
@@ -56,7 +56,7 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 	if m.store != nil {
 		dir = m.store.Dir
 	}
-	total := usage.database + usage.backups
+	total := usage.Database + usage.Backups
 	size := "—"
 	if usage.ready {
 		size = storageSize(total)
@@ -67,26 +67,33 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 				ui.Text(c, "TodoX 总占用").FontSize(12).Muted()
 				ui.Text(c, size).FontSize(22).Bold()
 			})
-			if settingsAction(c, "刷新占用").Icon(refreshIcon).Disabled(dir == "").Clicked() {
+			if settingsAction(c, "刷新占用").Icon(refreshIcon).Disabled(dir == "" || m.backupBusy || m.restoring).Clicked() {
 				c.After(func() { m.loadStorageUsage(form) })
 			}
 		})
 		if total > 0 {
 			ui.Row(c.Part("usage-bar")).FillWidth().Height(7).Radius(4).Clip().Children(func() {
-				if usage.database > 0 {
-					ui.Row(c.Part("db-segment")).Grow(float32(float64(usage.database) / float64(total))).FillHeight().Background(m.theme.Ring)
+				if usage.Database > 0 {
+					ui.Row(c.Part("db-segment")).Grow(float32(float64(usage.Database) / float64(total))).FillHeight().Background(m.theme.Ring)
 				}
-				if usage.backups > 0 {
-					ui.Row(c.Part("backup-segment")).Grow(float32(float64(usage.backups) / float64(total))).FillHeight().Background(m.theme.Success)
+				if usage.Backups > 0 {
+					ui.Row(c.Part("backup-segment")).Grow(float32(float64(usage.Backups) / float64(total))).FillHeight().Background(m.theme.Success)
 				}
 			})
 		}
-		ui.Row(c.Part("usage-legend")).FillWidth().Gap(12).Children(func() {
-			ui.Text(c.Part("db"), "应用数据 "+storageSize(usage.database)).FontSize(12).Color(m.theme.Ring)
-			ui.Text(c.Part("backup"), "本地备份 "+storageSize(usage.backups)).FontSize(12).Color(m.theme.Success)
+		ui.Grid(c.Part("usage-legend"), 126).FillWidth().Gap(8).Children(func() {
+			ui.Text(c.Part("db"), "应用数据 "+storageSize(usage.Database)).FontSize(12).Color(m.theme.Ring)
+			ui.Text(c.Part("attachments"), "其中附件 "+storageSize(usage.Attachments)).FontSize(12).Muted()
+			ui.Text(c.Part("backup"), "本地备份 "+storageSize(usage.Backups)).FontSize(12).Color(m.theme.Success)
+			ui.Text(c.Part("reclaim"), "可回收 "+storageSize(usage.Reclaimable)).FontSize(12).Muted()
 		})
 		if usage.problem != "" {
 			ui.Wrap(c, "存储统计不完整："+usage.problem).FillWidth().FontSize(12).Color(m.theme.Danger)
+		}
+	})
+	m.settingRow(c.Part("compact-storage"), "整理空间", "回收任务库中删除内容后留下的空闲空间。整理时需要额外的磁盘空间。", compact, func() {
+		if settingsAction(c, "整理空间").Disabled(m.backupBusy || m.restoring || usage.Reclaimable == 0).Clicked() {
+			c.After(m.compactStorage)
 		}
 	})
 	m.settingRow(c.Part("data"), "应用数据", dir, compact, func() {
@@ -126,6 +133,23 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 			strings.TrimSpace(form.keep) == fmt.Sprint(m.settings.BackupKeep)).Clicked() {
 			c.After(func() { m.saveBackupSettings(form) })
 		}
+	})
+}
+
+func (m *model) compactStorage() {
+	if m.backupBusy || m.restoring {
+		return
+	}
+	m.backupBusy = true
+	m.report(nil, "正在整理任务库…")
+	m.workers.Go(func() {
+		err := m.store.CompactStorage(m.ctx)
+		m.application.Post(func() {
+			m.backupBusy = false
+			m.report(err, "任务库整理完成")
+			m.refreshOpenStorage()
+			m.reschedule()
+		})
 	})
 }
 

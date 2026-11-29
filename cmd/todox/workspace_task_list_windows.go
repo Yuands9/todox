@@ -1,0 +1,161 @@
+package main
+
+import (
+	"time"
+
+	"github.com/vivaui/viva/ui"
+	"todox/internal/todo"
+)
+
+type workspaceRow struct {
+	task  *todo.Task
+	label string
+	count int
+	alert bool
+}
+
+type workspaceRowKey struct {
+	id    int64
+	label string
+}
+
+type workspaceTaskList struct {
+	state        ui.ListState
+	view, filter string
+	keys         map[workspaceRowKey]int
+	nextKey      int
+}
+
+func (m *model) workspaceTaskRows(c ui.C, tasks []todo.Task, filter, view string, now time.Time, compact bool) {
+	window := workbenchCards
+	if compact {
+		window = panelCards
+	}
+	list := m.taskLists[window]
+	if list == nil || list.view != view || list.filter != filter {
+		list = &workspaceTaskList{view: view, filter: filter, keys: make(map[workspaceRowKey]int)}
+		m.taskLists[window] = list
+	}
+	if !compact {
+		title := filter
+		if view == "记录" {
+			title = "完成记录"
+		}
+		ui.Column(c).MinWidth(0).Grow(1).FillHeight().Gap(8).Children(func() {
+			m.listHeading(c.Part("title"), title, len(tasks))
+			m.drawWorkspaceRows(c.Part("rows"), list, tasks, now, window)
+		})
+		return
+	}
+	m.drawWorkspaceRows(c, list, tasks, now, window)
+}
+
+func (m *model) drawWorkspaceRows(c ui.C, list *workspaceTaskList, tasks []todo.Task, now time.Time, window int) {
+	if len(tasks) == 0 {
+		list.state.Key, list.state.Label = nil, nil
+		ui.Column(c).FillWidth().MinHeight(144).Center().Gap(6).Children(func() {
+			ui.Text(c, "没有符合条件的待办").Bold().FontSize(14)
+			if len(m.tasks) == 0 {
+				ui.Text(c, "新建任务，或直接拖入文件和截图。").Muted()
+			}
+		})
+		return
+	}
+	rows := workspaceRows(tasks, list.filter, list.view, now)
+	list.state.Key = func(index int) int {
+		row := rows[index]
+		key := workspaceRowKey{label: row.label}
+		if row.task != nil {
+			key.id = row.task.ID
+		}
+		if number, found := list.keys[key]; found {
+			return number
+		}
+		number := list.nextKey
+		list.nextKey++
+		list.keys[key] = number
+		return number
+	}
+	list.state.Label = func(index int) string {
+		row := rows[index]
+		if row.task != nil {
+			return row.task.Title
+		}
+		return row.label
+	}
+	ui.List(c, &list.state, len(rows), func(row ui.ListRow) {
+		content := rows[row.Index]
+		row.Element.PadBottom(8).Children(func() {
+			if content.task != nil {
+				m.taskCard(row.C, *content.task, window, false)
+				return
+			}
+			color := m.theme.MutedForeground
+			if content.alert {
+				color = m.theme.Danger
+			}
+			m.groupLabel(row.C, content.label, content.count, color)
+		})
+	}).Label("待办任务").FillWidth().Grow(1).MinWidth(0).MinHeight(0).Scrollbars()
+	if index, ok := list.state.Submitted(); ok && index >= 0 && index < len(rows) && rows[index].task != nil {
+		id := rows[index].task.ID
+		c.After(func() { m.openCardTask(id, window, "内容") })
+	}
+}
+
+func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []workspaceRow {
+	rows := make([]workspaceRow, 0, len(tasks)+4)
+	day := now.Format(todo.DateLayout)
+	if view == "记录" {
+		yesterday := now.AddDate(0, 0, -1).Format(todo.DateLayout)
+		for start := 0; start < len(tasks); {
+			date := completionDay(tasks[start], now.Location())
+			end := start + 1
+			for end < len(tasks) && completionDay(tasks[end], now.Location()) == date {
+				end++
+			}
+			label := date
+			switch date {
+			case day:
+				label = "今天"
+			case yesterday:
+				label = "昨天"
+			case "":
+				label = "完成日期未记录"
+			}
+			rows = append(rows, workspaceRow{label: label, count: end - start})
+			for index := start; index < end; index++ {
+				rows = append(rows, workspaceRow{task: &tasks[index]})
+			}
+			start = end
+		}
+		return rows
+	}
+	if filter != "今日" {
+		for index := range tasks {
+			rows = append(rows, workspaceRow{task: &tasks[index]})
+		}
+		return rows
+	}
+	var groups [4][]workspaceRow
+	for index := range tasks {
+		task := &tasks[index]
+		group := 3
+		switch {
+		case task.Urgent:
+			group = 0
+		case task.Due != "" && task.Due < day:
+			group = 1
+		case task.Due == day:
+			group = 2
+		}
+		groups[group] = append(groups[group], workspaceRow{task: task})
+	}
+	for index, name := range []string{"加急", "已逾期", "今日交付", "今日开始"} {
+		if len(groups[index]) > 0 {
+			rows = append(rows, workspaceRow{label: name, count: len(groups[index]), alert: index < 2})
+			rows = append(rows, groups[index]...)
+		}
+	}
+	return rows
+}

@@ -67,6 +67,46 @@ func TestUrgentMigrationAndBackup(t *testing.T) {
 	}
 }
 
+func TestCompactStorageReclaimsDeletedAttachmentPages(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	data := bytes.Repeat([]byte("attachment"), 1<<16)
+	id, err := store.Save(Task{Title: "保留任务", Attachments: []Attachment{{Name: "保留.txt", Data: data, Size: int64(len(data))}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toDelete, err := store.Save(Task{Title: "删除任务", Attachments: []Attachment{{Name: "删除.txt", Data: data, Size: int64(len(data))}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(toDelete); err != nil {
+		t.Fatal(err)
+	}
+	full, err := store.StorageDetails()
+	if err != nil || full.Attachments != int64(len(data)) || full.Reclaimable == 0 {
+		t.Fatalf("before compaction: %+v, %v", full, err)
+	}
+	if err := store.CompactStorage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	compact, err := store.StorageDetails()
+	if err != nil || compact.Reclaimable != 0 || compact.Database >= full.Database || compact.Attachments != full.Attachments {
+		t.Fatalf("after compaction: %+v, %v", compact, err)
+	}
+	task, err := store.Task(id)
+	if err != nil || task.Title != "保留任务" || len(task.Attachments) != 1 {
+		t.Fatalf("remaining task: %+v, %v", task, err)
+	}
+	attachment, err := store.Attachment(id, task.Attachments[0].ID)
+	if err != nil || !bytes.Equal(attachment.Data, data) {
+		t.Fatalf("remaining attachment does not match original, %v", err)
+	}
+}
+
 func TestUpdateStepWithoutReplacingTask(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now()
