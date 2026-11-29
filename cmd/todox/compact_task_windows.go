@@ -80,6 +80,7 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 			}
 		})
 		m.taskTextArea(c.Part("title"), form, taskTitleField, "任务内容", "要完成什么？", 44)
+		m.quickEntryView(c.Part("quick-entry"), form)
 		ui.Column(c.Part("source")).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, "来源").Muted().FontSize(12)
 			m.taskTextArea(c.Part("source-field"), form, taskSourceField, "来源", "客户或项目名称", 38)

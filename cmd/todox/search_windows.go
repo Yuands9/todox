@@ -1,31 +1,89 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
+	_ "embed"
+	"io"
+	"sort"
 	"strings"
+	"sync"
 	"unicode"
+	"unicode/utf8"
 
-	pinyin "github.com/mozillazg/go-pinyin"
 	"todox/internal/todo"
 )
 
+//go:generate go run ../../tools/pinyindata assets/pinyin.gz
+//go:embed assets/pinyin.gz
+var compressedPinyin []byte
+
+type pinyinEntry struct {
+	character rune
+	start     int32
+}
+
+type pinyinTable struct {
+	text    []byte
+	entries []pinyinEntry
+}
+
+var searchPinyin = sync.OnceValue(func() pinyinTable {
+	reader, err := gzip.NewReader(bytes.NewReader(compressedPinyin))
+	if err != nil {
+		return pinyinTable{}
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return pinyinTable{}
+	}
+	table := pinyinTable{text: data, entries: make([]pinyinEntry, 0, bytes.Count(data, []byte{'\n'}))}
+	for offset := 0; offset < len(data); {
+		character, width := utf8.DecodeRune(data[offset:])
+		end := bytes.IndexByte(data[offset:], '\n')
+		if end < width {
+			break
+		}
+		table.entries = append(table.entries, pinyinEntry{character, int32(offset + width)})
+		offset += end + 1
+	}
+	return table
+})
+
+func taskPronunciations(value string) (string, string) {
+	var full, initials strings.Builder
+	for _, character := range value {
+		if character >= utf8.RuneSelf {
+			table := searchPinyin()
+			index := sort.Search(len(table.entries), func(i int) bool { return table.entries[i].character >= character })
+			if index < len(table.entries) && table.entries[index].character == character {
+				line, _, _ := bytes.Cut(table.text[table.entries[index].start:], []byte{'\n'})
+				syllable, initial, _ := bytes.Cut(line, []byte{'\t'})
+				full.Write(syllable)
+				initials.Write(initial)
+				continue
+			}
+		}
+		if unicode.IsLetter(character) || unicode.IsDigit(character) {
+			lower := unicode.ToLower(character)
+			full.WriteRune(lower)
+			initials.WriteRune(lower)
+		}
+	}
+	return full.String(), initials.String()
+}
+
+func taskPhonetics(task todo.Task) string {
+	title, initials := taskPronunciations(task.Title)
+	source, sourceInitials := taskPronunciations(task.Source)
+	return title + "\n" + initials + "\n" + source + "\n" + sourceInitials
+}
+
 func phoneticIndex(tasks []todo.Task) map[int64]string {
 	index := make(map[int64]string, len(tasks))
-	full := pinyin.NewArgs()
-	full.Fallback = func(value rune, _ pinyin.Args) []string {
-		if unicode.IsLetter(value) || unicode.IsDigit(value) {
-			return []string{string(unicode.ToLower(value))}
-		}
-		return nil
-	}
-	initials := full
-	initials.Style = pinyin.FirstLetter
 	for _, task := range tasks {
-		index[task.ID] = strings.Join([]string{
-			strings.Join(pinyin.LazyPinyin(task.Title, full), ""),
-			strings.Join(pinyin.LazyPinyin(task.Title, initials), ""),
-			strings.Join(pinyin.LazyPinyin(task.Source, full), ""),
-			strings.Join(pinyin.LazyPinyin(task.Source, initials), ""),
-		}, "\n")
+		index[task.ID] = taskPhonetics(task)
 	}
 	return index
 }

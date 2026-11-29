@@ -213,7 +213,7 @@ func (m *model) quickSteps(c ui.C, dialog *taskDialog) {
 				c.After(func() {
 					if m.report(m.store.SetStepDone(dialog.task.ID, step.Position, !step.Done), "") {
 						step.Done = !step.Done
-						m.reload()
+						m.refreshTask(dialog.task.ID)
 					} else {
 						dialog.problem = m.problem
 					}

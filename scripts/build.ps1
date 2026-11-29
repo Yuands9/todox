@@ -46,6 +46,8 @@ try {
     $providerLicense = Join-Path $root 'cmd/todox/assets/ai-providers/LICENSE.txt'
     $sections += "`n===== AI provider icons ====="
     $sections += Get-Content -LiteralPath $providerLicense -Raw -Encoding UTF8
+    $sections += "`n===== Pinyin search data (go-pinyin v0.21.0) ====="
+    $sections += Get-Content -LiteralPath (Join-Path $root 'cmd/todox/assets/pinyin-LICENSE.txt') -Raw -Encoding UTF8
     [System.IO.File]::WriteAllLines($notices, [string[]]$sections, [System.Text.Encoding]::UTF8)
 
     $archive = Join-Path $dist 'TodoX-windows-x64.zip'

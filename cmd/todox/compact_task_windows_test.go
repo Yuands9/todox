@@ -65,12 +65,15 @@ func TestCompactTaskPasteInTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewer := m.draft.imageViewer
-	if viewer == nil || viewer.original.Width != 640 || viewer.original.Height != 280 ||
-		!bytes.Equal(viewer.original.Pix[:4], []byte{70, 30, 200, 255}) {
-		t.Fatal("inline image did not preserve the original pixels")
+	if viewer == nil || viewer.fit.Width == 0 || viewer.fit.Width >= 640 || viewer.original.Width != 0 {
+		t.Fatal("opening the viewer did not reuse the scaled preview")
 	}
 	if err := session.ClickLabel("100% 原始像素"); err != nil || !viewer.actual {
 		t.Fatalf("could not switch to actual pixels: %v", err)
+	}
+	if viewer.original.Width != 640 || viewer.original.Height != 280 ||
+		!bytes.Equal(viewer.original.Pix[:4], []byte{70, 30, 200, 255}) {
+		t.Fatal("the original image did not preserve its dimensions and pixels")
 	}
 	if err := session.ClickLabel("关闭"); err != nil || m.draft.imageViewer != nil {
 		t.Fatalf("could not close the image viewer: %v", err)

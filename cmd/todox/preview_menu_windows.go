@@ -122,7 +122,7 @@ func (m *model) previewMenuView(c ui.C, menu *previewMenu) {
 			c.After(func() {
 				if m.report(m.store.SetUrgent(task.ID, !task.Urgent), "") {
 					m.closePreviewMenu()
-					m.reload()
+					m.refreshTask(task.ID)
 				}
 			})
 		}

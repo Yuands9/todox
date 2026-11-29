@@ -51,8 +51,10 @@ func (m *model) releaseWorkspace(compact bool) {
 	window.Close()
 	if compact {
 		m.cards[panelCards] = nil
+		m.taskLists[panelCards] = nil
 	} else {
 		m.cards[workbenchCards] = nil
+		m.taskLists[workbenchCards] = nil
 	}
 }
 
@@ -77,7 +79,8 @@ func (m *model) hideWorkspace(compact bool) {
 	}
 	m.releaseWorkspace(compact)
 	if m.draft != nil {
-		m.draft.attachmentImages, m.draft.attachmentLoading, m.draft.imageViewer = nil, nil, nil
+		m.closeAttachmentImage(m.draft)
+		m.draft.attachmentImages = nil
 	}
 	m.reschedule()
 	if m.background != nil {

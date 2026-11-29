@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ type model struct {
 	tasks                                   []todo.Task
 	phonetic                                map[int64]string
 	cards                                   [2]map[int64]*taskCardState
+	taskLists                               [2]*workspaceTaskList
 	panelFiltersOpen                        bool
 	panelSearchOpen                         bool
 	quick                                   *taskDialog
@@ -62,6 +64,8 @@ type model struct {
 	dragTaskIDs                             map[gfx.ID]int64
 	calendarTargets                         map[gfx.ID]time.Time
 	draft                                   *taskForm
+	attachmentDecoding                      bool
+	stopAttachmentTrim                      func()
 	schedulingTaskID                        int64
 	undoSchedule                            *scheduleChange
 	confirmDelete                           bool
@@ -513,7 +517,61 @@ func (m *model) reload() {
 			}
 		}
 	}
+	for _, list := range m.taskLists {
+		if list == nil {
+			continue
+		}
+		for key := range list.keys {
+			if _, exists := taskIDs[key.id]; key.id != 0 && !exists {
+				delete(list.keys, key)
+			}
+		}
+	}
 	m.phonetic = nil
+	m.resizePreview()
+	m.repaint()
+}
+
+func (m *model) refreshTask(id int64) {
+	task, err := m.store.TaskSummary(id)
+	if err != nil {
+		m.reload()
+		return
+	}
+	index := slices.IndexFunc(m.tasks, func(item todo.Task) bool { return item.ID == id })
+	if index >= 0 {
+		previous := m.tasks[index]
+		m.tasks[index] = task
+		if m.phonetic != nil && (previous.Title != task.Title || previous.Source != task.Source) {
+			m.phonetic[id] = taskPhonetics(task)
+		}
+	} else {
+		index = slices.IndexFunc(m.tasks, func(item todo.Task) bool {
+			return task.CreatedAt > item.CreatedAt || task.CreatedAt == item.CreatedAt && task.ID > item.ID
+		})
+		if index < 0 {
+			index = len(m.tasks)
+		}
+		m.tasks = slices.Insert(m.tasks, index, task)
+		if m.phonetic != nil {
+			m.phonetic[id] = taskPhonetics(task)
+		}
+	}
+	m.resizePreview()
+	m.repaint()
+}
+
+func (m *model) forgetTask(id int64) {
+	m.tasks = slices.DeleteFunc(m.tasks, func(task todo.Task) bool { return task.ID == id })
+	delete(m.phonetic, id)
+	for _, cards := range m.cards {
+		delete(cards, id)
+	}
+	for _, list := range m.taskLists {
+		if list != nil {
+			delete(list.keys, workspaceRowKey{id: id})
+		}
+	}
 	m.resizePreview()
 	m.repaint()
 }

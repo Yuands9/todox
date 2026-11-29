@@ -147,12 +147,18 @@ func readTask(row scanner, includeCounts bool) (Task, error) {
 	return task, err
 }
 
-func (store *Store) Tasks() ([]Task, error) {
-	rows, err := store.db.Query(`SELECT ` + taskFields + `,
+const taskSummaries = `SELECT ` + taskFields + `,
     (SELECT count(*) FROM task_steps WHERE task_id=tasks.id),
     (SELECT count(*) FROM task_steps WHERE task_id=tasks.id AND done=1),
     (SELECT count(*) FROM attachments WHERE task_id=tasks.id)
-    FROM tasks ORDER BY created_at DESC, id DESC`)
+    FROM tasks`
+
+func (store *Store) TaskSummary(id int64) (Task, error) {
+	return readTask(store.db.QueryRow(taskSummaries+` WHERE id=?`, id), true)
+}
+
+func (store *Store) Tasks() ([]Task, error) {
+	rows, err := store.db.Query(taskSummaries + ` ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}

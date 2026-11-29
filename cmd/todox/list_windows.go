@@ -114,20 +114,16 @@ func (m *model) compactTaskList(c ui.C, now time.Time) {
 			m.reminderBanner(c.Part("reminder"))
 		}
 		content := c.Part("tasks").Key(filter)
-		ui.Scroll(content).FillWidth().Grow(1).MinHeight(0).Gap(8).Scrollbars().Children(func() {
-			if filter == "今日" && len(tasks) > 0 {
-				m.todayCards(content, tasks, now, true)
-				return
-			}
-			m.listCards(content, tasks, true)
-		})
+		m.workspaceTaskRows(content, tasks, filter, "列表", now, true)
 	})
 }
 
 func (m *model) sourceSelector(c ui.C, width float32) {
 	sources := []string{"全部来源"}
+	seen := map[string]bool{"全部来源": true, "": true}
 	for _, task := range m.tasks {
-		if task.Source != "" && !slices.Contains(sources, task.Source) {
+		if !seen[task.Source] {
+			seen[task.Source] = true
 			sources = append(sources, task.Source)
 		}
 	}
@@ -157,65 +153,6 @@ func (m *model) listHeading(c ui.C, name string, count int) {
 		ui.Text(c.Part("heading"), name).Bold().FontSize(18)
 		ui.Text(c.Part("count"), fmt.Sprintf("%d 项", count)).Muted().FontSize(12)
 	})
-}
-
-func (m *model) todayCards(c ui.C, tasks []todo.Task, now time.Time, compact bool) {
-	day := now.Format(todo.DateLayout)
-	var urgent, overdue, dueToday, startedToday []todo.Task
-	for _, task := range tasks {
-		switch {
-		case task.Urgent:
-			urgent = append(urgent, task)
-		case task.Due != "" && task.Due < day:
-			overdue = append(overdue, task)
-		case task.Due == day:
-			dueToday = append(dueToday, task)
-		default:
-			startedToday = append(startedToday, task)
-		}
-	}
-	for _, group := range []struct {
-		name  string
-		tasks []todo.Task
-		color gfx.Color
-	}{
-		{"加急", urgent, m.theme.Danger},
-		{"已逾期", overdue, m.theme.Danger},
-		{"今日交付", dueToday, m.theme.MutedForeground},
-		{"今日开始", startedToday, m.theme.MutedForeground},
-	} {
-		if len(group.tasks) != 0 {
-			m.groupLabel(c.Key(group.name), group.name, len(group.tasks), group.color)
-			m.listCards(c.Key(group.name), group.tasks, compact)
-		}
-	}
-}
-
-func (m *model) historyCards(c ui.C, tasks []todo.Task, now time.Time) {
-	if len(tasks) == 0 {
-		m.listCards(c, tasks, false)
-		return
-	}
-	day, yesterday := now.Format(todo.DateLayout), now.AddDate(0, 0, -1).Format(todo.DateLayout)
-	for start := 0; start < len(tasks); {
-		date := completionDay(tasks[start], now.Location())
-		end := start + 1
-		for end < len(tasks) && completionDay(tasks[end], now.Location()) == date {
-			end++
-		}
-		title := date
-		switch date {
-		case day:
-			title = "今天"
-		case yesterday:
-			title = "昨天"
-		case "":
-			title = "完成日期未记录"
-		}
-		m.groupLabel(c.Key(date), title, end-start, m.theme.MutedForeground)
-		m.listCards(c.Key(date), tasks[start:end], false)
-		start = end
-	}
 }
 
 func completionDay(task todo.Task, location *time.Location) string {

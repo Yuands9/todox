@@ -46,6 +46,71 @@ func TestTaskPrimaryButtonsAlign(t *testing.T) {
 	}
 }
 
+func TestLongWorkspaceListRendersAndScrollsVisibleTasks(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		t.Run(fmt.Sprint(compact), func(t *testing.T) {
+			width, window, x := 1040, workbenchCards, float32(500)
+			if compact {
+				width, window, x = panelWidth, panelCards, 220
+			}
+			store, err := todo.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			target, err := store.Save(todo.Task{Title: "虚拟待办 0500"}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := &model{store: store, theme: seriesTheme(false), tab: "列表", filter: "全部"}
+			for i := range 1000 {
+				id := int64(i + 100)
+				if i == 500 {
+					id = target
+				}
+				m.tasks = append(m.tasks, todo.Task{ID: id, Title: fmt.Sprintf("虚拟待办 %04d", i), CreatedAt: int64(1000 - i)})
+			}
+			page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, compact) }})
+			session, err := headless.Open(ui.Configure(page, app.Config{Width: width, Height: 580}), nil, headless.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			visible := func(title string) bool {
+				for _, hit := range session.Snapshot().Hits {
+					if hit.Label == title && hit.Bounds.Height > 0 {
+						return true
+					}
+				}
+				return false
+			}
+			if !visible("虚拟待办 0000") || visible("虚拟待办 0500") || len(m.cards[window]) > 30 {
+				t.Fatalf("expected only initial list rows, built %d cards", len(m.cards[window]))
+			}
+			if err := session.Scroll(gfx.ScrollEvent{X: x, Y: 380, DeltaY: 900}); err != nil {
+				t.Fatal(err)
+			}
+			list := m.taskLists[window]
+			first, _ := list.state.Visible()
+			if first < 5 || visible("虚拟待办 0000") {
+				t.Fatalf("wheel did not scroll the list, first=%d", first)
+			}
+			list.state.ScrollTo(500, ui.ListStart)
+			for range 5 {
+				if err := session.Frame(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !visible("虚拟待办 0500") || len(m.cards[window]) > 90 {
+				t.Fatalf("expected distant rows without painting the whole list, built %d cards", len(m.cards[window]))
+			}
+			if err := session.ClickLabel("虚拟待办 0500"); err != nil || m.draft == nil || m.draft.task.ID != target {
+				t.Fatalf("could not open the distant task, %v", err)
+			}
+		})
+	}
+}
+
 func TestGeneralTaskSort(t *testing.T) {
 	store, err := todo.Open(t.TempDir())
 	if err != nil {

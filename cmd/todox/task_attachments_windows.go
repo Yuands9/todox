@@ -7,7 +7,9 @@ import (
 	"image/draw"
 	_ "image/gif"
 	"math"
+	"runtime/debug"
 	"slices"
+	"time"
 
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
@@ -85,11 +87,6 @@ type attachmentPreview struct {
 	original, target image.Point
 }
 
-type attachmentPreviewLoad struct {
-	key    attachmentImageKey
-	target image.Point
-}
-
 func (m *model) attachmentImageCard(c ui.C, form *taskForm, attachment todo.Attachment, available float32) {
 	const previewHeight = 286
 	density := min(4, max(1, int(math.Ceil(float64(c.Canvas().PixelScale())))))
@@ -120,7 +117,7 @@ func (m *model) attachmentImageCard(c ui.C, form *taskForm, attachment todo.Atta
 func (m *model) attachmentPreview(form *taskForm, attachment todo.Attachment, target image.Point) attachmentPreview {
 	key := imageKey(attachment)
 	cached := form.attachmentImages[key]
-	if cached.target == target || form.attachmentLoading != nil {
+	if cached.target == target || form.imageViewer != nil {
 		return cached
 	}
 	taskID := form.task.ID
@@ -129,22 +126,33 @@ func (m *model) attachmentPreview(form *taskForm, attachment todo.Attachment, ta
 		form.cacheAttachmentPreview(key, preview)
 		return preview
 	}
-	load := &attachmentPreviewLoad{key: key, target: target}
-	form.attachmentLoading = load
+	m.decodeAttachment(taskID, attachment, target, func(preview attachmentPreview) {
+		if m.draft == form && (m.workbench != nil || m.panel != nil) &&
+			slices.ContainsFunc(form.task.Attachments, func(file todo.Attachment) bool { return imageKey(file) == key }) {
+			form.cacheAttachmentPreview(key, preview)
+		}
+	})
+	return cached
+}
+
+func (m *model) decodeAttachment(taskID int64, attachment todo.Attachment, target image.Point, done func(attachmentPreview)) bool {
+	if m.attachmentDecoding {
+		return false
+	}
+	if m.application == nil {
+		done(decodeAttachmentPreview(m.attachmentBytes(taskID, attachment), target))
+		return true
+	}
+	m.attachmentDecoding = true
 	m.workers.Go(func() {
-		preview := decodeAttachmentPreview(m.attachmentBytes(taskID, attachment), load.target)
+		preview := decodeAttachmentPreview(m.attachmentBytes(taskID, attachment), target)
 		m.application.Post(func() {
-			if m.draft != form || form.attachmentLoading != load {
-				return
-			}
-			form.attachmentLoading = nil
-			if slices.ContainsFunc(form.task.Attachments, func(file todo.Attachment) bool { return imageKey(file) == load.key }) {
-				form.cacheAttachmentPreview(load.key, preview)
-			}
+			m.attachmentDecoding = false
+			done(preview)
 			m.repaint()
 		})
 	})
-	return cached
+	return true
 }
 
 func (form *taskForm) cacheAttachmentPreview(key attachmentImageKey, preview attachmentPreview) {
@@ -186,8 +194,7 @@ func decodeAttachmentPreview(data []byte, target image.Point) attachmentPreview 
 	}
 	pixels, isRGBA := source.(*image.RGBA)
 	if size != preview.original {
-		pixels = image.NewRGBA(image.Rectangle{Max: size})
-		imagedraw.BiLinear.Scale(pixels, pixels.Bounds(), source, image.Rectangle{Max: preview.original}, draw.Src, nil)
+		pixels = scaleAttachmentPreview(source, size)
 	} else if !isRGBA {
 		pixels = image.NewRGBA(image.Rectangle{Max: size})
 		draw.Draw(pixels, pixels.Bounds(), source, image.Point{}, draw.Src)
@@ -199,49 +206,93 @@ func decodeAttachmentPreview(data []byte, target image.Point) attachmentPreview 
 	return preview
 }
 
+func scaleAttachmentPreview(source image.Image, size image.Point) *image.RGBA {
+	const filterScratchLimit = 16 << 20
+	bounds := source.Bounds()
+	for int64(size.X)*int64(bounds.Dy())*32 > filterScratchLimit &&
+		bounds.Dx() >= 2*size.X && bounds.Dy() >= 2*size.Y {
+		// Each near-half pass blends neighboring pixels without a full-size filter buffer.
+		half := image.NewRGBA(image.Rect(0, 0, (bounds.Dx()+1)/2, (bounds.Dy()+1)/2))
+		imagedraw.ApproxBiLinear.Scale(half, half.Bounds(), source, bounds, draw.Src, nil)
+		source, bounds = half, half.Bounds()
+	}
+	if pixels, ok := source.(*image.RGBA); ok && bounds.Size() == size {
+		return pixels
+	}
+	pixels := image.NewRGBA(image.Rectangle{Max: size})
+	scale := imagedraw.ApproxBiLinear
+	if int64(size.X)*int64(bounds.Dy())*32 <= filterScratchLimit {
+		scale = imagedraw.BiLinear
+	}
+	scale.Scale(pixels, pixels.Bounds(), source, bounds, draw.Src, nil)
+	return pixels
+}
+
 func (m *model) openAttachmentImage(form *taskForm, attachment todo.Attachment, preview attachmentPreview) {
+	m.closeAttachmentImage(form)
 	viewer := newAttachmentImageViewer(attachment.Name, preview.original)
-	form.imageViewer = viewer
+	viewer.attachment, viewer.fit = attachment, preview.bitmap
 	if preview.bitmap.Width == preview.original.X && preview.bitmap.Height == preview.original.Y {
 		viewer.original = preview.bitmap
-		m.repaint()
-		return
 	}
-	taskID := form.task.ID
-	if m.application == nil {
-		viewer.original = decodeAttachmentPreview(m.attachmentBytes(taskID, attachment), image.Point{}).bitmap
+	form.imageViewer = viewer
+	m.repaint()
+}
+
+func (m *model) requestOriginalAttachment(form *taskForm, viewer *attachmentImageViewer) {
+	if viewer.loading || viewer.failed || viewer.original.Width != 0 || m.attachmentDecoding {
 		return
 	}
 	viewer.loading = true
-	m.repaint()
-	m.workers.Go(func() {
-		original := decodeAttachmentPreview(m.attachmentBytes(taskID, attachment), image.Point{}).bitmap
-		m.application.Post(func() {
-			if m.draft == form && form.imageViewer == viewer {
-				viewer.original, viewer.loading = original, false
-				m.repaint()
-			}
-		})
+	m.decodeAttachment(form.task.ID, viewer.attachment, image.Point{}, func(result attachmentPreview) {
+		viewer.loading = false
+		if (m.application == nil || m.draft == form) && form.imageViewer == viewer && viewer.actual {
+			viewer.original, viewer.failed = result.bitmap, result.bitmap.Width == 0
+		} else {
+			m.trimAttachmentMemory(result.bitmap)
+		}
+	})
+}
+
+func (m *model) closeAttachmentImage(form *taskForm) {
+	if viewer := form.imageViewer; viewer != nil {
+		form.imageViewer = nil
+		m.trimAttachmentMemory(viewer.original)
+	}
+}
+
+func (m *model) trimAttachmentMemory(bitmap gfx.Bitmap) {
+	if len(bitmap.Pix) < 16<<20 || m.application == nil {
+		return
+	}
+	if m.stopAttachmentTrim != nil {
+		m.stopAttachmentTrim()
+	}
+	m.stopAttachmentTrim = m.application.PostAfter(2*time.Second, func() {
+		m.stopAttachmentTrim = nil
+		m.workers.Go(debug.FreeOSMemory)
 	})
 }
 
 type attachmentImageViewer struct {
-	name         string
-	size         image.Point
-	original     gfx.Bitmap
-	open, actual bool
-	loading      bool
-	dragging     bool
-	pan, last    gfx.Point
-	panLimit     gfx.Point
-	handlers     ui.Handlers
+	name            string
+	size            image.Point
+	attachment      todo.Attachment
+	fit             gfx.Bitmap
+	original        gfx.Bitmap
+	open, actual    bool
+	loading, failed bool
+	dragging        bool
+	pan, last       gfx.Point
+	panLimit        gfx.Point
+	handlers        ui.Handlers
 }
 
 func newAttachmentImageViewer(name string, size image.Point) *attachmentImageViewer {
 	viewer := &attachmentImageViewer{name: name, size: size, open: true}
 	viewer.handlers.Role = gfx.RoleGroup
 	viewer.handlers.Pointer = func(event gfx.PointerEvent) gfx.EventResult {
-		if !viewer.actual {
+		if !viewer.actual || viewer.original.Width == 0 {
 			return gfx.EventResult{}
 		}
 		switch event.Kind {
@@ -264,8 +315,9 @@ func newAttachmentImageViewer(name string, size image.Point) *attachmentImageVie
 }
 
 func (viewer *attachmentImageViewer) paint(d *ui.DrawContext) {
-	options := components.ImageViewOptions{Bitmap: viewer.original}
-	if viewer.actual {
+	options := components.ImageViewOptions{Bitmap: viewer.fit}
+	if viewer.actual && viewer.original.Width != 0 {
+		options.Bitmap = viewer.original
 		scale := d.Canvas.PixelScale()
 		viewer.panLimit = gfx.Point{
 			X: max(0, (float32(viewer.original.Width)/scale-d.Rect.Width)/2),
@@ -280,8 +332,11 @@ func (viewer *attachmentImageViewer) paint(d *ui.DrawContext) {
 
 func (m *model) attachmentImageDialog(c ui.C, form *taskForm) {
 	viewer := form.imageViewer
+	if viewer.actual {
+		m.requestOriginalAttachment(form, viewer)
+	}
 	if ui.Modal(c, &viewer.open, viewer.name, ui.ModalSpec{Width: max(280, min(900, c.Bounds().Width-38))}, func() {
-		if viewer.original.Width == 0 {
+		if viewer.fit.Width == 0 && viewer.original.Width == 0 {
 			label := "无法打开原图，可另存附件后查看"
 			if viewer.loading {
 				label = "正在打开原图…"
@@ -291,27 +346,39 @@ func (m *model) attachmentImageDialog(c ui.C, form *taskForm) {
 		}
 		ui.Control(c.Part("picture"), "图片预览", &viewer.handlers).Draw(viewer.paint).FillWidth().
 			Height(max(134, min(620, c.Bounds().Height-170))).Radius(8).Clip()
+		if viewer.actual && viewer.original.Width == 0 {
+			label := "正在打开原图…"
+			if viewer.failed {
+				label = "原图无法预览，可另存查看"
+			}
+			ui.Text(c, label).Muted().FontSize(12)
+		}
 	}, func() {
 		ui.Text(c, fmt.Sprintf("%d × %d", viewer.size.X, viewer.size.Y)).Muted().FontSize(12).Grow(1)
 		actual := ui.Button(c.Part("zoom"), "100% 原始像素").Small().Ghost().
-			Disabled(viewer.original.Width == 0).Tooltip("拖动查看超出窗口的部分")
+			Disabled(viewer.fit.Width == 0).Tooltip("拖动查看超出窗口的部分")
 		if viewer.actual {
 			actual.Secondary()
 		}
 		if actual.Clicked() {
-			viewer.actual, viewer.pan = true, gfx.Point{}
+			viewer.actual, viewer.failed, viewer.pan = true, false, gfx.Point{}
+			m.requestOriginalAttachment(form, viewer)
 		}
-		fit := ui.Button(c.Part("fit"), "适应窗口").Small().Ghost().Disabled(viewer.original.Width == 0)
+		fit := ui.Button(c.Part("fit"), "适应窗口").Small().Ghost().Disabled(viewer.fit.Width == 0)
 		if !viewer.actual {
 			fit.Secondary()
 		}
 		if fit.Clicked() {
 			viewer.actual = false
+			if viewer.original.Width != viewer.fit.Width || viewer.original.Height != viewer.fit.Height {
+				m.trimAttachmentMemory(viewer.original)
+				viewer.original = gfx.Bitmap{}
+			}
 		}
 		if ui.Button(c.Part("close"), "关闭").Small().Clicked() {
-			c.After(func() { form.imageViewer = nil; m.repaint() })
+			c.After(func() { m.closeAttachmentImage(form); m.repaint() })
 		}
 	}) {
-		form.imageViewer = nil
+		m.closeAttachmentImage(form)
 	}
 }
