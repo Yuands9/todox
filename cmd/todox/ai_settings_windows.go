@@ -183,11 +183,8 @@ func (m *model) aiProfileSettings(c ui.C, form *settingsForm, compact bool) {
 		m.aiFieldRow(c.Part("endpoint"), "接口基址", compact, func() {
 			if ui.TextField(c, &profile.Endpoint, "接口基址", "https://example.com/v1").FillWidth().Height(36).Disabled(busy).Changed() {
 				form.aiModels = nil
-				if form.aiRevealedKey != "" && form.secret.Text() == form.aiRevealedKey &&
-					credentialAccount(*profile) != credentialAccount(form.aiOriginal) {
-					form.secret.SetText("")
-					form.secret.Secure = true
-					form.aiRevealedKey = ""
+				if form.secret.ReadOnly && !form.matchesSavedAIKey() {
+					form.hideAIKey()
 				}
 			}
 		})
@@ -306,40 +303,66 @@ func (m *model) applyAIProvider(form *settingsForm, preset todoAIProvider) {
 	if form.aiOriginal.ID == "" || profile.Name == "" {
 		profile.Name = preset.label
 	}
-	form.secret.SetText("")
-	form.secret.Secure = true
-	form.aiRevealedKey = ""
+	form.secret = ui.Field{Secure: true}
 	form.aiHeaders.SetText("")
 	form.aiModels, form.aiStatus = nil, ""
 }
 
 func (m *model) aiKeyField(c ui.C, form *settingsForm, busy bool) {
+	noAuth := form.aiProfile.Auth == "none"
+	if noAuth {
+		form.hideAIKey()
+	}
+	hasSavedKey := form.aiHasSavedKey && form.matchesSavedAIKey()
+	placeholder := "输入 API 密钥"
+	if hasSavedKey && form.secret.Secure {
+		placeholder = strings.Repeat("•", 24)
+	}
 	showLabel, icon := "显示密钥", eyeIcon
 	if !form.secret.Secure {
 		showLabel, icon = "隐藏密钥", eyeOffIcon
 	}
 	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-		field := ui.TextField(c.Part("entry"), &form.secret, "API 密钥", "留空沿用已经保存的密钥").Grow(1).MinWidth(0).Height(36).
-			Disabled(busy || form.aiProfile.Auth == "none").Action(icon, showLabel)
+		field := ui.TextField(c.Part("entry"), &form.secret, "API 密钥", placeholder).Grow(1).MinWidth(0).Height(36).
+			Disabled(busy || noAuth).Action(icon, showLabel)
 		if field.ActionClicked() {
 			c.After(func() {
-				if form.secret.Secure && form.secret.Text() == "" && form.aiProfile.ID != "" {
+				if !form.secret.Secure {
+					form.hideAIKey()
+				} else if form.secret.Text() == "" && form.matchesSavedAIKey() {
 					key, err := readProfileSecret(form.aiProfile, "")
 					if !m.report(err, "") {
 						return
 					}
 					form.secret.SetText(key)
-					form.aiRevealedKey = key
+					form.aiHasSavedKey = key != ""
+					form.secret.Secure, form.secret.ReadOnly = false, form.aiHasSavedKey
+				} else {
+					form.secret.Secure = false
 				}
-				form.secret.Secure = !form.secret.Secure
 				m.repaint()
 			})
 		}
-		if !form.secret.Secure && ui.Button(c.Part("copy"), "复制 API 密钥").Icon(copyIcon).IconOnly().Ghost().Size(32, 34).Disabled(form.secret.Text() == "").Clicked() {
+		if form.secret.Secure {
+			return
+		}
+		canCopy := !busy && !noAuth && form.secret.Text() != ""
+		copyKey := ui.Button(c.Part("copy"), "复制 API 密钥").Icon(copyIcon).IconOnly().Ghost().
+			Size(36, 36).Shrink(0).Tooltip("复制 API 密钥").Disabled(!canCopy)
+		copyRequested := copyKey.Clicked()
+		if canCopy && form.secret.ReadOnly {
+			if field.Shortcut(ui.Primary, "a") {
+				form.secret.Select(0, form.secret.GetEditor().RuneCount())
+			}
+			if field.Shortcut(ui.Primary, "c") {
+				copyRequested = true
+			}
+		}
+		if copyRequested {
 			c.After(func() { m.report(app.SetClipboardText(form.secret.Text()), "已复制 API 密钥") })
 		}
 	})
-	if form.aiProfile.ID != "" && credentialAccount(form.aiProfile) == credentialAccount(form.aiOriginal) &&
+	if hasSavedKey &&
 		ui.Button(c.Part("clear"), "清除已保存的密钥").Ghost().Height(30).Disabled(busy).Clicked() {
 		form.aiRemove = "key"
 	}
@@ -347,12 +370,32 @@ func (m *model) aiKeyField(c ui.C, form *settingsForm, busy bool) {
 		m.taskConfirmation(c.Part("clear-confirm"), "清除此接口的 API 密钥？", "确认清除", func() {
 			c.After(func() {
 				if m.report(app.DeleteSecret(credentialService, credentialAccount(form.aiOriginal)), "已清除 API 密钥") {
-					form.secret.SetText("")
+					form.secret = ui.Field{Secure: true}
+					form.aiHasSavedKey = false
 					form.aiRemove = ""
 				}
 			})
 		}, func() { form.aiRemove = "" })
 	}
+}
+
+func (form *settingsForm) matchesSavedAIKey() bool {
+	return form.aiOriginal.ID != "" && form.aiProfile.Provider == form.aiOriginal.Provider &&
+		credentialAccount(form.aiProfile) == credentialAccount(form.aiOriginal)
+}
+
+func (form *settingsForm) hideAIKey() {
+	if form.secret.ReadOnly {
+		form.secret = ui.Field{Secure: true}
+	}
+	form.secret.Secure = true
+}
+
+func (form *settingsForm) enteredAIKey() string {
+	if form.secret.ReadOnly {
+		return ""
+	}
+	return strings.TrimSpace(form.secret.Text())
 }
 
 func (m *model) aiModelField(c ui.C, form *settingsForm, cli, busy bool) {
@@ -426,8 +469,7 @@ func (m *model) aiAdvancedSettings(c ui.C, form *settingsForm, compact, busy boo
 }
 
 func (form *settingsForm) aiDirty() bool {
-	secretChanged := form.secret.Text() != "" && form.secret.Text() != form.aiRevealedKey
-	return form.aiOriginal != form.aiProfile || secretChanged || form.aiHeaders.Text() != ""
+	return form.aiOriginal != form.aiProfile || form.enteredAIKey() != "" || form.aiHeaders.Text() != ""
 }
 
 func (m *model) editAIProfile(form *settingsForm, profile todo.AIProfile) {
@@ -440,10 +482,14 @@ func (m *model) editAIProfile(form *settingsForm, profile todo.AIProfile) {
 	form.aiProfile, form.aiOriginal = profile, profile
 	form.aiEditing, form.aiAdvanced = true, false
 	form.aiStatus, form.aiRemove, form.aiModels = "", "", nil
-	form.aiRevealedKey = ""
 	form.aiProvidersOpen, form.aiModelsOpen = false, false
-	form.secret.Secure = true
-	form.secret.SetText("")
+	form.secret = ui.Field{Secure: true}
+	form.aiHasSavedKey = false
+	if profile.ID != "" && !organize.IsCLI(profile.Provider) {
+		key, _ := app.LoadSecret(credentialService, credentialAccount(profile))
+		form.aiHasSavedKey = len(key) != 0
+		clear(key)
+	}
 	form.aiHeaders.SetText("")
 	m.repaint()
 }
@@ -452,8 +498,8 @@ func (m *model) leaveAIProfile(form *settingsForm) {
 	m.stopAISettingsProbe(form)
 	form.aiEditing, form.aiDiscard, form.aiCloseSettings = false, false, false
 	form.aiStatus, form.aiRemove = "", ""
-	form.aiRevealedKey = ""
-	form.secret.SetText("")
+	form.aiHasSavedKey = false
+	form.secret = ui.Field{Secure: true}
 	form.aiHeaders.SetText("")
 }
 
@@ -480,7 +526,7 @@ func aiSettingsValues(form *settingsForm, requireModel bool) (todo.AIProfile, er
 		if _, err := organize.ParseHeaders(form.aiHeaders.Text()); err != nil {
 			return profile, err
 		}
-		if key := strings.TrimSpace(form.secret.Text()); len(key) > 2048 || strings.ContainsFunc(key, unicode.IsControl) {
+		if key := form.enteredAIKey(); len(key) > 2048 || strings.ContainsFunc(key, unicode.IsControl) {
 			return profile, errors.New("API 密钥超长或包含控制字符")
 		}
 	}
@@ -517,7 +563,7 @@ func (m *model) saveAISettings(form *settingsForm) {
 		profiles[i] = profile
 	}
 	if !organize.IsCLI(profile.Provider) {
-		for _, secret := range []struct{ suffix, text string }{{"", form.secret.Text()}, {"-headers", form.aiHeaders.Text()}} {
+		for _, secret := range []struct{ suffix, text string }{{"", form.enteredAIKey()}, {"-headers", form.aiHeaders.Text()}} {
 			if value := strings.TrimSpace(secret.text); value != "" &&
 				!m.report(app.StoreSecret(credentialService, credentialAccount(profile)+secret.suffix, []byte(value)), "") {
 				return
@@ -563,6 +609,7 @@ func readProfileSecret(profile todo.AIProfile, suffix string) (string, error) {
 		return "", nil
 	}
 	secret, err := app.LoadSecret(credentialService, credentialAccount(profile)+suffix)
+	defer clear(secret)
 	if errors.Is(err, app.ErrSecretNotFound) {
 		return "", nil
 	}
@@ -611,7 +658,7 @@ func (m *model) checkAISettings(form *settingsForm, discover bool) {
 	if discover {
 		form.aiStatus, form.aiModels = "正在获取模型…", nil
 	}
-	key, headers := strings.TrimSpace(form.secret.Text()), strings.TrimSpace(form.aiHeaders.Text())
+	key, headers := form.enteredAIKey(), strings.TrimSpace(form.aiHeaders.Text())
 	m.repaint()
 	m.workers.Go(func() {
 		defer cancel()

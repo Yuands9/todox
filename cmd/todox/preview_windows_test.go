@@ -35,7 +35,8 @@ func TestDesktopBallPreview(t *testing.T) {
 	defer store.Close()
 	now := time.Now()
 	steps := []todo.Step{{Title: "检查结果"}}
-	id, err := store.Save(todo.Task{Title: "预览快捷操作验收", Due: now.AddDate(0, 0, -10).Format(todo.DateLayout), Steps: steps}, now)
+	id, err := store.Save(todo.Task{Title: "预览快捷操作验收", Due: now.AddDate(0, 0, -10).Format(todo.DateLayout),
+		Steps: []todo.Step{{Title: "整理材料"}, {Title: "检查结果"}}}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,17 +396,20 @@ func exerciseDesktopPreview(store *todo.Store, tasks []int64, firstStage, nextSt
 		label string
 		state todo.State
 		stage int64
+		steps int
 	}{
-		{"开始", todo.Active, firstStage},
-		{"推进", todo.Active, nextStage},
-		{"完成", todo.Done, nextStage},
+		{"开始", todo.Active, firstStage, 0},
+		{"第一步", todo.Active, firstStage, 1},
+		{"第二步", todo.Active, firstStage, 2},
+		{"推进阶段", todo.Active, nextStage, 2},
+		{"完成", todo.Done, nextStage, 2},
 	} {
 		if !click(popup, buttons["开始任务"]) {
 			return fmt.Errorf("预览%s按钮的屏幕位置不可点击", expected.label)
 		}
 		if !waitPreviewTest(func() bool {
 			task, err := store.Task(tasks[0])
-			return err == nil && task.State == expected.state && task.StageID == expected.stage &&
+			return err == nil && task.State == expected.state && task.StageID == expected.stage && task.DoneStepCount == expected.steps &&
 				(expected.state != todo.Done || task.CompletedAt > 0)
 		}) {
 			return fmt.Errorf("点击预览中的%s按钮后，任务状态没有更新", expected.label)
@@ -928,6 +932,64 @@ func TestPreviewShowsSeveralTasksAndScrollsForTheRest(t *testing.T) {
 	}
 	if !m.previewList.AtEnd() {
 		t.Fatal("wheel did not reach the additional tasks")
+	}
+}
+
+func TestPreviewOffersUnfinishedStepsInTheDefaultStage(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	stages, err := store.Stages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	id, err := store.Save(todo.Task{Title: "检查任务流程",
+		Steps: []todo.Step{{Title: "准备"}, {Title: "确认", Done: true}, {Title: "复核"}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetState(id, todo.Active, stages[0].ID, now); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := store.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &model{store: store, theme: seriesTheme(false), stages: stages, tasks: tasks}
+	if !m.openTask(id) {
+		t.Fatal(m.problem)
+	}
+	form := m.draft
+	form.task.Title = "未保存的任务名称"
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: m.previewView})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: previewSingleWidth, Height: previewRowHeight + 2*previewPadding}),
+		nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, expected := range []int{2, 3} {
+		if _, err := session.Locate("button:完成任务"); err == nil {
+			t.Fatal("the primary action offered completion with unfinished steps")
+		}
+		if err := session.ClickLabel("button:下一步"); err != nil {
+			t.Fatal(err)
+		}
+		item, err := store.Task(id)
+		if err != nil || item.State != todo.Active || item.StageID != stages[0].ID ||
+			item.DoneStepCount != expected || !item.Steps[0].Done || item.Steps[2].Done != (expected == 3) {
+			t.Fatalf("step progress or sequence was lost: steps=%v status=%v error=%v", item.Steps, item.State, err)
+		}
+	}
+	if _, err := session.Locate("button:完成任务"); err != nil {
+		t.Fatal(err)
+	}
+	if form.task.Title != "未保存的任务名称" || !form.task.Steps[0].Done || !form.task.Steps[2].Done ||
+		!form.original.Steps[0].Done || !form.original.Steps[2].Done {
+		t.Fatal("step completion did not update the open draft while keeping its edits")
 	}
 }
 
