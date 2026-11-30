@@ -141,7 +141,11 @@ func (m *model) notifyTask(task todo.Task, now time.Time) {
 	if m.notification != nil {
 		m.notification.Close()
 	}
-	handle, err := m.application.ShowNotification(app.Notification{Title: "TodoX 待办提醒", Body: task.Title}, app.NotificationEvents{
+	title := "TodoX 待办提醒"
+	if task.ProjectFollowUp {
+		title = m.project(task.ProjectID).Name + " · 跟进提醒"
+	}
+	handle, err := m.application.ShowNotification(app.Notification{Title: title, Body: task.Title}, app.NotificationEvents{
 		OnActivate: func() { m.openTask(task.ID); m.switchWindow(true, nil) },
 		OnError:    func(error) { m.report(nil, "系统通知不可用，可在待办面板查看提醒") },
 	})

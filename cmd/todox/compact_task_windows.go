@@ -85,7 +85,12 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 			ui.Text(c, "来源").Muted().FontSize(12)
 			m.taskTextArea(c.Part("source-field"), form, taskSourceField, "来源", "客户或项目名称", 38)
 		})
-		m.compactTaskSchedule(c.Part("schedule"), form)
+		m.projectTaskFields(c.Part("project"), form)
+		if task.ProjectFollowUp {
+			m.formDateField(c.Part("follow-up"), form, true)
+		} else {
+			m.compactTaskSchedule(c.Part("schedule"), form)
+		}
 		ui.Column(c.Part("notes")).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, "备注").Muted().FontSize(12)
 			m.taskTextArea(c.Part("notes-field"), form, taskNotesField, "备注", "补充任务细节", 60)

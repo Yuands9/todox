@@ -46,6 +46,7 @@ func (form *taskForm) dirty() bool {
 	return strings.TrimSpace(form.aiText) != "" || form.task.Title != form.original.Title || form.task.Notes != form.original.Notes ||
 		form.task.Source != form.original.Source || form.task.Due != form.original.Due ||
 		form.task.Repeat != form.original.Repeat || form.remindAt != form.originalReminder ||
+		form.task.ProjectID != form.original.ProjectID || form.task.ProjectPhaseID != form.original.ProjectPhaseID ||
 		!slices.Equal(form.task.Steps, form.original.Steps) ||
 		!slices.EqualFunc(form.task.Attachments, form.original.Attachments, func(a, b todo.Attachment) bool {
 			return a.ID == b.ID && a.Name == b.Name && bytes.Equal(a.Data, b.Data)
@@ -139,7 +140,9 @@ func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResul
 	case m.draft != nil:
 		m.closeDraft()
 	default:
-		m.hideWorkspace(window == m.panel)
+		if window != m.workbench || m.tab != "项目" || !m.closeProjectPage() {
+			m.hideWorkspace(window == m.panel)
+		}
 	}
 	m.repaint()
 	return gfx.EventResult{Handled: true, Repaint: true}
@@ -217,6 +220,10 @@ func (m *model) taskView(c ui.C, compact bool) {
 			switch form.section {
 			case "排期":
 				m.formSection(c.Key("schedule"), "排期与提醒", func() {
+					if task.ProjectFollowUp {
+						m.formDateField(c.Part("follow-up"), form, true)
+						return
+					}
 					ui.Grid(c, 190).FillWidth().Gap(8).Children(func() {
 						m.formDateField(c.Key("due"), form, false)
 						m.formDateField(c.Key("reminder"), form, true)
@@ -247,6 +254,10 @@ func (m *model) taskView(c ui.C, compact bool) {
 					m.quickEntryView(c.Part("quick-entry"), form)
 					ui.Text(c, "来源").Muted().FontSize(12)
 					m.taskTextArea(c.Part("source"), form, taskSourceField, "来源", "例如 工作、生活或学习", 40)
+					m.projectTaskFields(c.Part("project"), form)
+					if task.ProjectFollowUp {
+						m.formDateField(c.Part("follow-up"), form, true)
+					}
 					ui.Text(c, "备注").Muted().FontSize(12)
 					m.taskTextArea(c.Part("notes"), form, taskNotesField, "备注", "补充上下文", 84)
 					ui.Row(c).FillWidth().Gap(8).Children(func() {
@@ -310,6 +321,9 @@ func (m *model) formDateField(c ui.C, form *taskForm, reminder bool) {
 	icon := calendarIcon
 	if reminder {
 		label, hint, value = "提醒时间", "YYYY-MM-DD HH:MM", &form.remindAt
+		if form.task.ProjectFollowUp {
+			label = "跟进时间"
+		}
 		icon = clockIcon
 	}
 	ui.Column(c).FillWidth().Gap(4).Children(func() {

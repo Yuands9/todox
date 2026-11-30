@@ -98,6 +98,13 @@ func (store *Store) Backup(ctx context.Context, destination string) error {
 	if err := store.Snapshot(ctx, snapshot); err != nil {
 		return err
 	}
+	size, err := os.Stat(snapshot)
+	if err != nil {
+		return err
+	}
+	if size.Size() > maxBackupBytes {
+		return errors.New("任务库超过 2 GB，无法创建可恢复的 ZIP 备份")
+	}
 	info, err := inspectSnapshot(snapshot)
 	if err != nil {
 		return err
@@ -222,6 +229,20 @@ func inspectSnapshot(path string) (BackupInfo, error) {
 	if err != nil || tables != 5 {
 		return info, errors.New("备份缺少完整的 TodoX 表结构")
 	}
+	if version >= 3 {
+		err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table'
+			AND name IN ('projects','project_phases','project_events') AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
+		if err != nil || tables != 3 {
+			return info, errors.New("备份缺少项目表结构")
+		}
+		var invalidLinks int
+		err = db.QueryRow(`SELECT count(*) FROM tasks LEFT JOIN project_phases ON project_phases.id=tasks.project_phase_id
+			WHERE (tasks.project_phase_id IS NOT NULL AND (tasks.project_id IS NULL OR project_phases.project_id<>tasks.project_id))
+			OR (tasks.project_follow_up=1 AND (tasks.project_phase_id IS NULL OR tasks.reminder_at=0 OR tasks.repeat_rule<>0))`).Scan(&invalidLinks)
+		if err != nil || invalidLinks != 0 {
+			return info, errors.New("备份中存在无效的项目待办或跟进")
+		}
+	}
 	var check string
 	if err := db.QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
 		return info, errors.New("备份数据库完整性校验失败")
@@ -261,14 +282,27 @@ func (store *Store) ApplyRestore(ctx context.Context, backup *Restore) error {
 	}
 	defer tx.Rollback()
 	fields := taskFields
-	if backup.Info.Format == 1 {
+	switch backup.Info.Format {
+	case 1:
 		fields = taskFieldsV1
+	case 2:
+		fields = taskFieldsV2
 	}
 	replace := `
 DELETE FROM tasks;
+DELETE FROM projects;
 DELETE FROM task_stages;
 DELETE FROM settings;
 INSERT INTO task_stages(id,name,position) SELECT id,name,position FROM incoming.task_stages;
+`
+	if backup.Info.Format >= 3 {
+		replace += `
+INSERT INTO projects(` + projectFields + `) SELECT ` + projectFields + ` FROM incoming.projects;
+INSERT INTO project_phases(` + projectPhaseFields + `) SELECT ` + projectPhaseFields + ` FROM incoming.project_phases;
+INSERT INTO project_events(` + projectEventFields + `) SELECT ` + projectEventFields + ` FROM incoming.project_events;
+`
+	}
+	replace += `
 INSERT INTO tasks(` + fields + `) SELECT ` + fields + ` FROM incoming.tasks;
 INSERT INTO task_steps(task_id,position,title,done) SELECT task_id,position,title,done FROM incoming.task_steps;
 INSERT INTO attachments(id,task_id,name,data) SELECT id,task_id,name,data FROM incoming.attachments;

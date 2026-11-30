@@ -20,7 +20,17 @@ func TestUrgentMigrationAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`ALTER TABLE tasks DROP COLUMN urgent; PRAGMA user_version=1`); err != nil {
+	if _, err := store.db.Exec(`
+		DROP INDEX tasks_by_project;
+		ALTER TABLE tasks DROP COLUMN project_follow_up;
+		ALTER TABLE tasks DROP COLUMN project_phase_id;
+		ALTER TABLE tasks DROP COLUMN project_id;
+		DROP TABLE project_events;
+		DROP TABLE project_phases;
+		DROP TABLE projects;
+		ALTER TABLE tasks DROP COLUMN urgent;
+		PRAGMA user_version=1;
+	`); err != nil {
 		t.Fatal(err)
 	}
 	oldBackup := filepath.Join(root, "old.zip")

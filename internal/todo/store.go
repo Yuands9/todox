@@ -17,7 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 const applicationID = 0x54445831
 
 const schema = `
@@ -57,7 +57,8 @@ INSERT INTO task_stages(name, position) VALUES ('进行中', 0);
 `
 
 const taskFieldsV1 = `id,title,notes,source,due,state,stage_id,repeat_rule,series_id,occurrence,created_at,started_on,completed_at,reminder_at,notified,archived`
-const taskFields = taskFieldsV1 + ",urgent"
+const taskFieldsV2 = taskFieldsV1 + ",urgent"
+const taskFields = taskFieldsV2 + ",project_id,project_phase_id,project_follow_up"
 
 type Store struct {
 	db  *sql.DB
@@ -111,7 +112,7 @@ func (store *Store) init() error {
 	if version == schemaVersion && appID == applicationID {
 		return nil
 	}
-	if !(version == 0 && appID == 0 || version == 1 && appID == applicationID) {
+	if !(version == 0 && appID == 0 || (version == 1 || version == 2) && appID == applicationID) {
 		return fmt.Errorf("不支持的 TodoX 数据库版本 %d", version)
 	}
 	tx, err := store.db.Begin()
@@ -119,11 +120,17 @@ func (store *Store) init() error {
 		return err
 	}
 	defer tx.Rollback()
-	statement := schema
-	if version == 1 {
-		statement = `ALTER TABLE tasks ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0 CHECK(urgent IN (0, 1));`
+	switch version {
+	case 0:
+		if _, err := tx.Exec(schema); err != nil {
+			return err
+		}
+	case 1:
+		if _, err := tx.Exec(`ALTER TABLE tasks ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0 CHECK(urgent IN (0, 1));`); err != nil {
+			return err
+		}
 	}
-	if _, err := tx.Exec(statement); err != nil {
+	if _, err := tx.Exec(projectSchema); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d; PRAGMA application_id=%d`, schemaVersion, applicationID)); err != nil {
@@ -136,14 +143,16 @@ type scanner interface{ Scan(...any) error }
 
 func readTask(row scanner, includeCounts bool) (Task, error) {
 	var task Task
-	var stage sql.NullInt64
+	var stage, project, phase sql.NullInt64
 	fields := []any{&task.ID, &task.Title, &task.Notes, &task.Source, &task.Due, &task.State, &stage, &task.Repeat,
-		&task.SeriesID, &task.Occurrence, &task.CreatedAt, &task.StartedOn, &task.CompletedAt, &task.ReminderAt, &task.Notified, &task.Archived, &task.Urgent}
+		&task.SeriesID, &task.Occurrence, &task.CreatedAt, &task.StartedOn, &task.CompletedAt, &task.ReminderAt, &task.Notified, &task.Archived, &task.Urgent,
+		&project, &phase, &task.ProjectFollowUp}
 	if includeCounts {
 		fields = append(fields, &task.StepCount, &task.DoneStepCount, &task.AttachmentCount)
 	}
 	err := row.Scan(fields...)
 	task.StageID = stage.Int64
+	task.ProjectID, task.ProjectPhaseID = project.Int64, phase.Int64
 	return task, err
 }
 
@@ -233,6 +242,12 @@ func (store *Store) Attachment(taskID, id int64) (Attachment, error) {
 }
 
 func (store *Store) Save(task Task, now time.Time) (int64, error) {
+	if task.ProjectFollowUp {
+		if task.ProjectPhaseID == 0 || task.ReminderAt == 0 || task.Repeat != NoRepeat {
+			return 0, errors.New("项目跟进需要选择阶段和提醒时间")
+		}
+		task.Due = time.Unix(task.ReminderAt, 0).In(now.Location()).Format(DateLayout)
+	}
 	if err := task.validate(now); err != nil {
 		return 0, err
 	}
@@ -241,9 +256,21 @@ func (store *Store) Save(task Task, now time.Time) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	if task.ProjectPhaseID != 0 {
+		var projectID int64
+		err := tx.QueryRow(`SELECT project_id FROM project_phases WHERE id=?`, task.ProjectPhaseID).Scan(&projectID)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && projectID != task.ProjectID {
+			return 0, errors.New("所选阶段不属于当前项目")
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 	if task.ID == 0 {
-		result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,created_at,reminder_at,urgent) VALUES (?,?,?,?,?,?,?,?)`,
-			task.Title, task.Notes, task.Source, task.Due, task.Repeat, now.Unix(), task.ReminderAt, task.Urgent)
+		result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,created_at,reminder_at,urgent,project_id,project_phase_id,project_follow_up)
+			VALUES (?,?,?,?,?,?,?,?,NULLIF(?,0),NULLIF(?,0),?)`,
+			task.Title, task.Notes, task.Source, task.Due, task.Repeat, now.Unix(), task.ReminderAt, task.Urgent,
+			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp)
 		if err != nil {
 			return 0, err
 		}
@@ -252,8 +279,11 @@ func (store *Store) Save(task Task, now time.Time) (int64, error) {
 			return 0, err
 		}
 	} else {
-		result, err := tx.Exec(`UPDATE tasks SET title=?,notes=?,source=?,due=?,repeat_rule=?,notified=CASE WHEN reminder_at=? THEN notified ELSE 0 END,reminder_at=? WHERE id=?`,
-			task.Title, task.Notes, task.Source, task.Due, task.Repeat, task.ReminderAt, task.ReminderAt, task.ID)
+		result, err := tx.Exec(`UPDATE tasks SET title=?,notes=?,source=?,due=?,repeat_rule=?,
+			notified=CASE WHEN reminder_at=? THEN notified ELSE 0 END,reminder_at=?,
+			project_id=NULLIF(?,0),project_phase_id=NULLIF(?,0),project_follow_up=? WHERE id=?`,
+			task.Title, task.Notes, task.Source, task.Due, task.Repeat, task.ReminderAt, task.ReminderAt,
+			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp, task.ID)
 		if err != nil {
 			return 0, err
 		}
@@ -332,6 +362,11 @@ func (store *Store) SetState(id int64, state State, stageID int64, now time.Time
 			return err
 		}
 	}
+	if state == Done && task.ProjectFollowUp {
+		if err := addProjectEvent(tx, task.ProjectID, task.ProjectPhaseID, "已跟进 · "+task.Title, task.Notes, now); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -360,9 +395,9 @@ func nextOccurrence(tx *sql.Tx, task Task, now time.Time) error {
 	if task.ReminderAt > 0 {
 		reminder = time.Unix(task.ReminderAt, 0).In(now.Location()).AddDate(0, 0, interval).Unix()
 	}
-	result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,series_id,occurrence,created_at,reminder_at)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(series_id,occurrence) WHERE series_id <> 0 DO NOTHING`,
-		task.Title, task.Notes, task.Source, nextDate, task.Repeat, series, nextDate, now.Unix(), reminder)
+	result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,series_id,occurrence,created_at,reminder_at,project_id,project_phase_id)
+        VALUES (?,?,?,?,?,?,?,?,?,NULLIF(?,0),NULLIF(?,0)) ON CONFLICT(series_id,occurrence) WHERE series_id <> 0 DO NOTHING`,
+		task.Title, task.Notes, task.Source, nextDate, task.Repeat, series, nextDate, now.Unix(), reminder, task.ProjectID, task.ProjectPhaseID)
 	if err != nil {
 		return err
 	}
@@ -387,8 +422,14 @@ func (store *Store) Schedule(id int64, date string) error {
 			return err
 		}
 	}
-	_, err := store.db.Exec(`UPDATE tasks SET due=? WHERE id=?`, date, id)
-	return err
+	result, err := store.db.Exec(`UPDATE tasks SET due=? WHERE id=? AND project_follow_up=0`, date, id)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err == nil && changed == 0 {
+		return errors.New("项目跟进请通过提醒时间改期")
+	}
+	return nil
 }
 
 func (store *Store) Archive(id int64, archived bool) error {
@@ -414,8 +455,16 @@ func (store *Store) Delete(id int64) error {
 }
 
 func (store *Store) SetReminder(id, at int64) error {
-	_, err := store.db.Exec(`UPDATE tasks SET reminder_at=?,notified=0 WHERE id=?`, at, id)
-	return err
+	day := time.Unix(at, 0).In(time.Local).Format(DateLayout)
+	result, err := store.db.Exec(`UPDATE tasks SET reminder_at=?,notified=0,
+		due=CASE WHEN project_follow_up=1 THEN ? ELSE due END WHERE id=? AND (?<>0 OR project_follow_up=0)`, at, day, id, at)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err == nil && changed == 0 {
+		return errors.New("项目跟进需要保留提醒时间")
+	}
+	return nil
 }
 
 func (store *Store) MarkNotified(id, due int64) error {

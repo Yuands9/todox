@@ -9,7 +9,7 @@ import (
 )
 
 func (form *taskForm) quickEntry(now time.Time) (todo.QuickEntry, bool) {
-	if form.task.ID != 0 || form.task.Title == form.literalTitle {
+	if form.task.ID != 0 || form.task.ProjectFollowUp || form.task.Title == form.literalTitle {
 		return todo.QuickEntry{}, false
 	}
 	entry, ok := todo.ParseQuickEntry(form.task.Title, now)

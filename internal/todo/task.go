@@ -47,6 +47,9 @@ type Task struct {
 	Notified        bool
 	Archived        bool
 	Urgent          bool // Priority for this individual task.
+	ProjectID       int64
+	ProjectPhaseID  int64
+	ProjectFollowUp bool
 	StepCount       int
 	DoneStepCount   int
 	AttachmentCount int
@@ -165,8 +168,13 @@ func DefaultSettings() Settings {
 
 func (task Task) IsToday(now time.Time) bool {
 	today := now.Format(DateLayout)
-	return !task.Archived && task.State != Done && task.State != Paused &&
-		((task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today))
+	if task.Archived || task.State == Done || task.State == Paused {
+		return false
+	}
+	if task.ProjectFollowUp {
+		return task.ReminderAt > 0 && task.ReminderAt <= now.Unix()
+	}
+	return (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
 }
 
 func (task *Task) validate(now time.Time) error {

@@ -240,13 +240,22 @@ func taskInPreview(task todo.Task) bool {
 }
 
 func (m *model) previewTasks() []todo.Task {
+	now := time.Now()
 	var tasks []todo.Task
 	for _, task := range m.tasks {
-		if taskInPreview(task) {
+		if taskInPreview(task) && (!task.ProjectFollowUp || task.IsToday(now)) {
 			tasks = append(tasks, task)
 		}
 	}
-	slices.SortStableFunc(tasks, m.compareTaskOrder)
+	slices.SortStableFunc(tasks, func(a, b todo.Task) int {
+		if a.ProjectFollowUp && !b.ProjectFollowUp {
+			return -1
+		}
+		if b.ProjectFollowUp && !a.ProjectFollowUp {
+			return 1
+		}
+		return m.compareTaskOrder(a, b)
+	})
 	return tasks
 }
 
@@ -284,6 +293,7 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 				ui.Text(c.Part("focus"), fmt.Sprintf("专注 %d 分钟", focusMinutes)).FontSize(10).Shrink(0).Color(m.theme.Ring)
 			}
 			stage, action, advances := m.nextTaskStage(task)
+			advances = advances && !task.ProjectFollowUp
 			icon := checkIcon
 			if advances {
 				icon = nextIcon
@@ -292,6 +302,9 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 				}
 			} else {
 				action = "完成任务"
+				if task.ProjectFollowUp {
+					action = "完成跟进"
+				}
 			}
 			if m.previewAction(c.Part("primary"), action, icon, false).Clicked() {
 				c.After(func() {
@@ -313,7 +326,12 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 
 func (m *model) previewTaskMetadata(c ui.C, task todo.Task, now time.Time) {
 	ui.Row(c).FillWidth().MinHeight(14).Gap(6).Items(ui.Center).Children(func() {
-		if label, pastDue := previewDueLabel(task.Due, now); label != "" {
+		if task.ProjectFollowUp {
+			at := time.Unix(task.ReminderAt, 0).Local().Format("01-02 15:04")
+			ui.Text(c.Part("follow-up"), "待跟进 "+at).FontSize(11).Shrink(0).Color(m.theme.Ring)
+			ui.Text(c.Part("project"), m.project(task.ProjectID).Name).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(11)
+			return
+		} else if label, pastDue := previewDueLabel(task.Due, now); label != "" {
 			color := m.theme.MutedForeground
 			if pastDue {
 				color = m.theme.Foreground.Mix(m.theme.Danger, .76)

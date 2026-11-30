@@ -25,6 +25,8 @@ import (
 )
 
 type model struct {
+	projects                                []todo.Project
+	projectPage                             projectPage
 	application                             *app.Application
 	workbench, panel, preview               *app.Window
 	background                              *app.Window
@@ -505,6 +507,9 @@ func (m *model) reload() {
 		m.fail(err)
 		return
 	}
+	if !m.reloadProjects() {
+		return
+	}
 	m.tasks, m.stages = tasks, stages
 	taskIDs := make(map[int64]struct{}, len(tasks))
 	for _, task := range tasks {
@@ -571,6 +576,9 @@ func (m *model) forgetTask(id int64) {
 		if list != nil {
 			delete(list.keys, workspaceRowKey{id: id})
 		}
+	}
+	if projectTasks := m.projectPage.tasks; projectTasks != nil {
+		delete(projectTasks.keys, workspaceRowKey{id: id})
 	}
 	m.resizePreview()
 	m.repaint()
