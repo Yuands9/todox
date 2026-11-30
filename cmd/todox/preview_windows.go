@@ -292,15 +292,22 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 			if focusMinutes > 0 {
 				ui.Text(c.Part("focus"), fmt.Sprintf("专注 %d 分钟", focusMinutes)).FontSize(10).Shrink(0).Color(m.theme.Ring)
 			}
+			hasSteps := !task.ProjectFollowUp && task.StepCount > 0
+			if hasSteps {
+				ui.Text(c.Part("steps"), fmt.Sprintf("%d/%d", task.DoneStepCount, task.StepCount)).FontSize(10).Shrink(0).Muted()
+			}
 			stage, action, advances := m.nextTaskStage(task)
 			advances = advances && !task.ProjectFollowUp
+			advanceStep := hasSteps && task.State == todo.Active && task.DoneStepCount < task.StepCount
 			icon := checkIcon
-			if advances {
+			switch {
+			case advanceStep:
+				action, icon = "下一步", nextIcon
+			case advances && task.State == todo.Pending:
+				icon = playIcon
+			case advances:
 				icon = nextIcon
-				if task.State == todo.Pending {
-					icon = playIcon
-				}
-			} else {
+			default:
 				action = "完成任务"
 				if task.ProjectFollowUp {
 					action = "完成跟进"
@@ -309,9 +316,12 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 			if m.previewAction(c.Part("primary"), action, icon, false).Clicked() {
 				c.After(func() {
 					m.closePreviewMenu()
-					if advances {
+					switch {
+					case advanceStep:
+						m.completePreviewStep(task.ID)
+					case advances:
 						m.setState(task, todo.Active, stage.ID)
-					} else {
+					default:
 						m.setState(task, todo.Done, 0)
 					}
 				})
@@ -322,6 +332,26 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 		})
 		m.previewTaskMetadata(c.Part("metadata"), task, now)
 	})
+}
+
+func (m *model) completePreviewStep(id int64) {
+	position, completed, err := m.store.CompleteNextStep(id)
+	if !m.report(err, "") {
+		return
+	}
+	if completed {
+		if form := m.draft; form != nil && form.task.ID == id {
+			for _, steps := range [][]todo.Step{form.original.Steps, form.task.Steps} {
+				if index := slices.IndexFunc(steps, func(step todo.Step) bool { return step.Position == position }); index >= 0 {
+					steps[index].Done = true
+				}
+			}
+		}
+		if m.ball != nil {
+			m.ball.React(desktop.BallProgress)
+		}
+	}
+	m.refreshTask(id)
 }
 
 func (m *model) previewTaskMetadata(c ui.C, task todo.Task, now time.Time) {

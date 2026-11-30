@@ -12,6 +12,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	uimarkdown "github.com/vivaui/viva/ui/markdown"
 	"todox/internal/desktop"
 	"todox/internal/todo"
 )
@@ -31,11 +32,13 @@ type settingsForm struct {
 	aiDiscard, aiCloseSettings        bool
 	aiModels                          []string
 	aiProbe                           *aiSettingsProbe
-	aiStatus, aiRemove, aiRevealedKey string
+	aiStatus, aiRemove                string
+	aiHasSavedKey                     bool
 	aiProfile, aiOriginal             todo.AIProfile
 	aiReturnTask                      *taskForm
 	storage                           storageUsage
 	expandedRelease                   string
+	releaseNotes                      uimarkdown.State
 	aboutCopied                       bool
 	ballOpacity                       ui.SliderState
 	ballOpacityEdited                 bool
@@ -67,7 +70,7 @@ var settingSections = []struct {
 	{settingsStages, "任务阶段、进行中、看板", stepsIcon},
 	{settingsReminders, "任务提醒、稍后提醒、免打扰、番茄钟、专注", clockIcon},
 	{settingsAI, "服务商、模型、API Key、密钥、AI 整理", modelIcon},
-	{settingsUpdate, "版本历史、检查更新、自动检查、GitHub、发布", downloadIcon},
+	{settingsUpdate, "更新下载源、CNB、版本历史、检查更新、自动检查、GitHub、发布", updateAvailableIcon},
 	{settingsAbout, "TodoX、版本、构建、运行平台、使用说明", infoIcon},
 }
 
@@ -92,6 +95,7 @@ func (m *model) closeSettings() {
 	if m.settingsDraft != nil {
 		m.settingsDraft.stopBallPreviews()
 		m.stopAISettingsProbe(m.settingsDraft)
+		m.settingsDraft.secret = ui.Field{Secure: true}
 	}
 	m.settingsDraft = nil
 }
@@ -124,12 +128,15 @@ func (m *model) returnFromSettings() {
 func (m *model) showSettingsSection(form *settingsForm, section string) {
 	form.stopBallPreviews()
 	form.query.SetText("")
+	if section != settingsAI {
+		form.hideAIKey()
+	}
 	form.section = section
 	if section == settingsStorage {
 		m.loadStorageUsage(form)
 	}
-	if section == settingsUpdate && m.ctx != nil && (m.updateCheck == nil || m.updateCheck.checked.IsZero()) {
-		m.checkForUpdates()
+	if section == settingsUpdate && (m.updateCheck == nil || m.updateCheck.history.page == 0) {
+		m.loadReleaseHistory(1)
 	}
 	m.repaint()
 }

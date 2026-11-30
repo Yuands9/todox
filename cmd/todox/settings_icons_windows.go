@@ -19,6 +19,10 @@ var (
 		gfx.MoveTo(22, 11), gfx.LineTo(22, 16))
 	downloadIcon = toolbarIcon(gfx.MoveTo(12, 3), gfx.LineTo(12, 15), gfx.MoveTo(7, 10), gfx.LineTo(12, 15),
 		gfx.LineTo(17, 10), gfx.MoveTo(4, 16), gfx.LineTo(4, 20), gfx.LineTo(20, 20), gfx.LineTo(20, 16))
+	updateAvailableIcon = toolbarIcon(gfx.MoveTo(21, 12), gfx.CubicTo(21, 16.97, 16.97, 21, 12, 21),
+		gfx.CubicTo(7.03, 21, 3, 16.97, 3, 12), gfx.CubicTo(3, 7.03, 7.03, 3, 12, 3),
+		gfx.CubicTo(16.97, 3, 21, 7.03, 21, 12),
+		gfx.MoveTo(12, 7), gfx.LineTo(12, 16), gfx.MoveTo(8.5, 12.5), gfx.LineTo(12, 16), gfx.LineTo(15.5, 12.5))
 	infoIcon = toolbarIcon(gfx.MoveTo(21, 12), gfx.CubicTo(21, 17, 17, 21, 12, 21), gfx.CubicTo(7, 21, 3, 17, 3, 12),
 		gfx.CubicTo(3, 7, 7, 3, 12, 3), gfx.CubicTo(17, 3, 21, 7, 21, 12),
 		gfx.MoveTo(12, 8), gfx.LineTo(12, 8.5), gfx.MoveTo(12, 11), gfx.LineTo(12, 16))

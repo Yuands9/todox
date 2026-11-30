@@ -25,6 +25,8 @@ import (
 	"todox/internal/todo"
 )
 
+const unsavedStepPosition = -1
+
 type taskForm struct {
 	task, original             todo.Task
 	section                    string
@@ -124,6 +126,8 @@ func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResul
 		return gfx.EventResult{}
 	}
 	switch {
+	case m.updateCheck != nil && m.updateCheck.dialog:
+		m.updateCheck.dismissDialog()
 	case m.quick != nil:
 		m.quick = nil
 	case m.restore != nil:
@@ -437,7 +441,7 @@ func (m *model) stepsView(c ui.C, form *taskForm) {
 		form.task.Steps = slices.Delete(form.task.Steps, remove, remove+1)
 	}
 	if ui.Button(c, "添加步骤").Outline().Small().Clicked() {
-		form.task.Steps = append(form.task.Steps, todo.Step{})
+		form.task.Steps = append(form.task.Steps, todo.Step{Position: unsavedStepPosition})
 	}
 }
 
@@ -843,7 +847,7 @@ func (m *model) runTaskAI(form *taskForm) {
 			}
 			if len(form.task.Steps) == 0 {
 				for _, step := range result.Steps {
-					form.task.Steps = append(form.task.Steps, todo.Step{Title: step})
+					form.task.Steps = append(form.task.Steps, todo.Step{Position: unsavedStepPosition, Title: step})
 				}
 			}
 		})

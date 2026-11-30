@@ -47,6 +47,7 @@ func (m *model) page(c ui.C, compact bool) {
 		if m.quick != nil {
 			m.taskDialogView(c.Key("quick"))
 		}
+		m.updateDialog(c.Key("update-dialog"), compact)
 	})
 }
 
@@ -134,13 +135,10 @@ func (m *model) toolRail(c ui.C, compact bool) {
 			c.After(m.toggleFocus)
 		}
 		ui.Column(c).Grow(1)
-		if m.updateCheck.hasUpdate() && railButton(c.Key("update"), downloadIcon, "发现新版本").Secondary().Disabled(m.restoring).Clicked() {
-			c.After(func() {
-				if m.settingsDraft == nil {
-					m.openSettings()
-				}
-				m.showSettingsSection(m.settingsDraft, settingsUpdate)
-			})
+		if _, available := m.updateCheck.availableRelease(); (available || m.updateCheck != nil &&
+			(m.updateCheck.download != nil || m.updateCheck.staged != nil)) &&
+			railButton(c.Key("update"), updateAvailableIcon, "发现新版本").Color(m.theme.Success).Disabled(m.restoring).Clicked() {
+			c.After(func() { m.updateCheck.dialog = true; m.repaint() })
 		}
 		if railButton(c.Key("theme"), themeIcon, "切换颜色主题").Disabled(m.restoring).Clicked() {
 			c.After(m.toggleTheme)

@@ -154,7 +154,9 @@ func run(dir, previous string) (result error) {
 		return err
 	}
 	var activation *workbenchActivation
-	if defaultDir, err := absoluteDataDir(defaultTodoDataDir()); err == nil && strings.EqualFold(dir, defaultDir) {
+	defaultDir, defaultDirErr := absoluteDataDir(defaultTodoDataDir())
+	defaultInstance := defaultDirErr == nil && strings.EqualFold(dir, defaultDir)
+	if defaultInstance {
 		activation, err = newWorkbenchActivation()
 		if err != nil {
 			log.Printf("无法注册工作台唤起事件：%v", err)
@@ -180,6 +182,9 @@ func run(dir, previous string) (result error) {
 		}
 		if activation != nil {
 			activation.listen(application, func() { state.switchWindow(false, nil) })
+		}
+		if defaultInstance {
+			state.workers.Go(registerCurrentTodoXCommand)
 		}
 		if previous != "" {
 			state.workers.Go(func() { cleanPreviousTodoExecutable(previous) })

@@ -59,6 +59,6 @@ go test ./...
 powershell -File scripts/build.ps1
 ```
 
-构建产物为 `dist/TodoX.exe` 和 `dist/TodoX-windows-x64.zip`。开发或验证时，可通过 `TodoX.exe -data-dir <目录>` 使用独立数据目录。
+构建产物为 `dist/TodoX.exe` 和 `dist/TodoX-windows-x64.zip`。默认数据目录的 `TodoX.exe` 启动后会注册用户级 `TODOX_HOME`，供 EditorX 发现。开发或验证时，可用 `TodoX.exe -data-dir <目录>` 使用独立数据目录，或设置 `TODOX_REGISTER_COMMAND=0` 关闭命令注册。
 
 [产品设计](docs/product-design.md) · [开发方案](docs/development-plan.md) · [问题反馈](https://github.com/Yuands9/todox/issues)

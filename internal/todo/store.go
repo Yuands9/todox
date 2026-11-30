@@ -234,6 +234,18 @@ func (store *Store) SetStepDone(taskID int64, position int, done bool) error {
 	return err
 }
 
+func (store *Store) CompleteNextStep(taskID int64) (int, bool, error) {
+	var position int
+	err := store.db.QueryRow(`UPDATE task_steps SET done=1
+		WHERE task_id=? AND position=(
+			SELECT MIN(position) FROM task_steps WHERE task_id=? AND done=0
+		) RETURNING position`, taskID, taskID).Scan(&position)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return position, err == nil, err
+}
+
 func (store *Store) Attachment(taskID, id int64) (Attachment, error) {
 	attachment := Attachment{ID: id}
 	err := store.db.QueryRow(`SELECT name,data FROM attachments WHERE task_id=? AND id=?`, taskID, id).Scan(&attachment.Name, &attachment.Data)
