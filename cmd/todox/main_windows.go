@@ -88,11 +88,7 @@ type model struct {
 }
 
 func main() {
-	defaultDir := os.Getenv("LOCALAPPDATA")
-	if defaultDir == "" {
-		defaultDir, _ = os.UserConfigDir()
-	}
-	dir := flag.String("data-dir", filepath.Join(defaultDir, "TodoX"), "独立数据目录")
+	dir := flag.String("data-dir", defaultTodoDataDir(), "独立数据目录")
 	previous := flag.String("update-previous", "", "更新前的程序文件")
 	flag.Parse()
 	if err := run(*dir, *previous); err != nil {
@@ -100,6 +96,25 @@ func main() {
 		box := windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
 		box.Call(0, uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(err.Error()))), uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("TodoX"))), 0x10)
 	}
+}
+
+func defaultTodoDataDir() string {
+	dir := os.Getenv("LOCALAPPDATA")
+	if dir == "" {
+		dir, _ = os.UserConfigDir()
+	}
+	return filepath.Join(dir, "TodoX")
+}
+
+func absoluteDataDir(dir string) (string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved, nil
+	}
+	return dir, nil
 }
 
 func run(dir, previous string) (result error) {
@@ -110,12 +125,9 @@ func run(dir, previous string) (result error) {
 			return err
 		}
 	}
-	dir, err := filepath.Abs(dir)
+	dir, err := absoluteDataDir(dir)
 	if err != nil {
 		return err
-	}
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
 	}
 	var state *model
 	// The replacement starts after the database and its single-instance mutex are closed.
@@ -141,6 +153,15 @@ func run(dir, previous string) (result error) {
 	if err != nil {
 		return err
 	}
+	var activation *workbenchActivation
+	if defaultDir, err := absoluteDataDir(defaultTodoDataDir()); err == nil && strings.EqualFold(dir, defaultDir) {
+		activation, err = newWorkbenchActivation()
+		if err != nil {
+			log.Printf("无法注册工作台唤起事件：%v", err)
+		} else {
+			defer activation.close()
+		}
+	}
 	store, err := todo.Open(dir)
 	if err != nil {
 		return fmt.Errorf("打开任务数据：%w", err)
@@ -157,11 +178,17 @@ func run(dir, previous string) (result error) {
 		if err := state.start(application); err != nil {
 			return err
 		}
+		if activation != nil {
+			activation.listen(application, func() { state.switchWindow(false, nil) })
+		}
 		if previous != "" {
 			state.workers.Go(func() { cleanPreviousTodoExecutable(previous) })
 		}
 		return nil
 	})
+	if activation != nil {
+		activation.close()
+	}
 	cancel()
 	state.workers.Wait()
 	if state.updateCheck != nil {
