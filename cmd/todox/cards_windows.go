@@ -103,6 +103,8 @@ func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, windo
 		} else {
 			ui.Text(c.Key("date"), at.Format("01-02 15:04")).PadX(4).FontSize(12).Muted()
 		}
+	} else if task.ProjectFollowUp {
+		ui.Text(c.Key("follow-up"), "项目跟进").PadX(4).FontSize(12).Color(m.theme.Ring)
 	} else if task.Due != "" {
 		due := task.Due
 		if narrow || window == panelCards {
@@ -150,6 +152,9 @@ func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, windo
 			fmt.Sprintf("%d 个附件", task.AttachmentCount)).Clicked() {
 			c.After(func() { m.openCardTask(task.ID, window, "附件") })
 		}
+	}
+	if project := m.project(task.ProjectID); project.ID != 0 {
+		ui.Text(c.Key("project"), project.Name).MinWidth(0).MaxWidth(140).FontSize(12).Muted().Ellipsis()
 	}
 	if task.Source != "" && window != panelCards {
 		ui.Text(c.Key("source"), task.Source).Grow(1).MinWidth(0).FontSize(12).Muted().
@@ -236,8 +241,12 @@ func (m *model) cardMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window int)
 		c.After(func() { m.openCardTask(task.ID, window, "附件") })
 	}
 	if !task.Archived && task.State != todo.Done {
-		menu.Sub("交付日期", func(sub *ui.MenuItems) { m.dueMenu(c, sub, task, window) })
-		menu.Sub("提醒时间", func(sub *ui.MenuItems) { m.reminderMenu(c, sub, task, window) })
+		if task.ProjectFollowUp {
+			menu.Sub("跟进时间", func(sub *ui.MenuItems) { m.reminderMenu(c, sub, task, window) })
+		} else {
+			menu.Sub("交付日期", func(sub *ui.MenuItems) { m.dueMenu(c, sub, task, window) })
+			menu.Sub("提醒时间", func(sub *ui.MenuItems) { m.reminderMenu(c, sub, task, window) })
+		}
 	}
 	menu.Separator()
 	for _, action := range m.taskActions(task) {

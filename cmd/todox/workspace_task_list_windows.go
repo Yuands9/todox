@@ -137,23 +137,25 @@ func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []work
 		}
 		return rows
 	}
-	var groups [4][]workspaceRow
+	var groups [5][]workspaceRow
 	for index := range tasks {
 		task := &tasks[index]
-		group := 3
+		group := 4
 		switch {
-		case task.Urgent:
+		case task.ProjectFollowUp:
 			group = 0
-		case task.Due != "" && task.Due < day:
+		case task.Urgent:
 			group = 1
-		case task.Due == day:
+		case task.Due != "" && task.Due < day:
 			group = 2
+		case task.Due == day:
+			group = 3
 		}
 		groups[group] = append(groups[group], workspaceRow{task: task})
 	}
-	for index, name := range []string{"加急", "已逾期", "今日交付", "今日开始"} {
+	for index, name := range []string{"待跟进", "加急", "已逾期", "今日交付", "今日开始"} {
 		if len(groups[index]) > 0 {
-			rows = append(rows, workspaceRow{label: name, count: len(groups[index]), alert: index < 2})
+			rows = append(rows, workspaceRow{label: name, count: len(groups[index]), alert: index == 1 || index == 2})
 			rows = append(rows, groups[index]...)
 		}
 	}

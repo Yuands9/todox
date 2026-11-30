@@ -55,6 +55,8 @@ func (m *model) releaseWorkspace(compact bool) {
 	} else {
 		m.cards[workbenchCards] = nil
 		m.taskLists[workbenchCards] = nil
+		m.projectPage.tasks = nil
+		m.projectPage.history = nil
 	}
 }
 

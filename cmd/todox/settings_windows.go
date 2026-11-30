@@ -648,6 +648,7 @@ func (m *model) applyRestore() {
 				m.resetUpdateCheck()
 				m.undoSchedule, m.schedulingTaskID = nil, 0
 				m.reminderTaskID = 0
+				m.projectPage = projectPage{}
 				m.applyTheme()
 				if m.ball != nil {
 					m.ball.Show(m.settings.ShowBall)

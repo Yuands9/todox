@@ -211,15 +211,31 @@ func (m *model) taskList(c ui.C, compact bool) {
 	if view == "记录" {
 		filter = "记录"
 	}
-	tasks := m.visibleTasks(filter, now)
+	var tasks []todo.Task
+	if view != "项目" {
+		tasks = m.visibleTasks(filter, now)
+	}
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Pad(12).Gap(10).Children(func() {
 		ui.Row(c.Part("toolbar")).FillWidth().Height(taskHeaderHeight).Gap(5).Items(ui.Center).Children(func() {
 			m.workbenchTabs(c.Part("views"))
 			ui.Row(c).Grow(1)
-			if taskPrimaryButton(c.Part("new"), "新建任务", addIcon).Clicked() {
+			if view == "项目" {
+				page := &m.projectPage
+				editing := page.edit != nil || page.phase != nil || page.advance || page.note
+				if !editing && taskPrimaryButton(c.Part("project-new"), "新建项目", addIcon).Clicked() {
+					c.After(m.newProject)
+				}
+			} else if taskPrimaryButton(c.Part("new"), "新建任务", addIcon).Clicked() {
 				c.After(m.newTask)
 			}
 		})
+		if view == "项目" {
+			if m.reminderTaskID != 0 {
+				m.reminderBanner(c)
+			}
+			m.projectContent(c.Part("projects"), now)
+			return
+		}
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.TextField(c, &m.search, "搜索待办", "搜索标题、备注或来源").Grow(1).MinWidth(80)
 			m.sourceSelector(c.Key("source"), 104)
@@ -257,7 +273,7 @@ func (m *model) workbenchTabs(c ui.C) {
 		for _, view := range []struct {
 			label string
 			icon  gfx.Icon
-		}{{"列表", stepsIcon}, {"看板", workbenchIcon}, {"日历", calendarIcon}, {"记录", clockIcon}} {
+		}{{"列表", stepsIcon}, {"看板", workbenchIcon}, {"日历", calendarIcon}, {"记录", clockIcon}, {"项目", storageIcon}} {
 			selected := m.tab == view.label
 			textColor, iconColor := m.theme.MutedForeground, m.theme.MutedForeground
 			item := c.Key(view.label)
@@ -276,6 +292,9 @@ func (m *model) workbenchTabs(c ui.C) {
 			if tab.Clicked() && !selected {
 				c.After(func() {
 					m.tab = view.label
+					if view.label != "项目" {
+						m.projectPage.history = nil
+					}
 					m.repaint()
 				})
 			}
@@ -605,6 +624,9 @@ func (m *model) setState(task todo.Task, state todo.State, stageID int64) {
 			m.reload()
 		} else {
 			m.refreshTask(task.ID)
+			if task.ProjectFollowUp && state == todo.Done && m.projectPage.id == task.ProjectID {
+				m.reloadProjectEvents()
+			}
 		}
 		m.reschedule()
 	}

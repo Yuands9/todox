@@ -18,6 +18,7 @@ type taskDialog struct {
 	isReminder  bool
 	clock       string
 	problem     string
+	onDate      func(string)
 }
 
 func (m *model) dueMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window int) {
@@ -59,7 +60,7 @@ func (m *model) reminderMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window 
 	if menu.Item("自选时间…").Clicked() {
 		c.After(func() { m.openDateDialog(task, window, true) })
 	}
-	if task.ReminderAt != 0 && menu.Item("清除提醒").Clicked() {
+	if !task.ProjectFollowUp && task.ReminderAt != 0 && menu.Item("清除提醒").Clicked() {
 		c.After(func() { m.setReminder(task.ID, time.Time{}, "已清除提醒") })
 	}
 }
@@ -240,6 +241,9 @@ func (m *model) saveDateDialog(dialog *taskDialog) {
 		}
 	} else if dialog.draft != nil {
 		dialog.draft.task.Due = date
+		saved = true
+	} else if dialog.onDate != nil {
+		dialog.onDate(date)
 		saved = true
 	} else {
 		saved = m.setDue(dialog.task.ID, date)
