@@ -86,7 +86,8 @@ func (m *model) openTask(id int64) bool {
 	if m.draft != nil {
 		m.closeAttachmentImage(m.draft)
 	}
-	m.draft, m.settingsDraft = form, nil
+	m.closeSettings()
+	m.draft = form
 	m.quick = nil
 	m.confirmDelete, m.confirmDiscard = false, false
 	m.problem, m.status = "", ""
@@ -117,7 +118,7 @@ func (m *model) dismissDraft() {
 
 func (m *model) confirmQuit() {
 	m.confirmDiscard, m.quitPending = true, true
-	m.settingsDraft = nil
+	m.closeSettings()
 	m.switchWindow(m.settings.Compact, nil)
 }
 
@@ -126,6 +127,8 @@ func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResul
 		return gfx.EventResult{}
 	}
 	switch {
+	case m.settingsDraft != nil && m.settingsDraft.shortcut.action != noShortcut:
+		m.cancelShortcutRecording(m.settingsDraft)
 	case m.updateCheck != nil && m.updateCheck.dialog:
 		m.updateCheck.dismissDialog()
 	case m.quick != nil:
@@ -590,6 +593,9 @@ func (m *model) pasteTaskAttachments(form *taskForm) bool {
 }
 
 func (m *model) handlePasteShortcut(compact bool, event gfx.KeyEvent) gfx.EventResult {
+	if result := m.recordShortcut(event); result.Handled {
+		return result
+	}
 	if event.Modifiers != gfx.ModifierControl || !strings.EqualFold(event.Text, "v") ||
 		m.restoring || m.settingsDraft != nil || m.quick != nil || m.confirmDiscard || m.confirmDelete ||
 		m.draft != nil && (m.draft.aiSetup || m.draft.imageViewer != nil) {
@@ -667,7 +673,7 @@ func (m *model) captureSelection() {
 			if m.restoring {
 				return
 			}
-			m.settingsDraft = nil
+			m.closeSettings()
 			m.newTask()
 			m.switchWindow(true, nil)
 			if err != nil || value == "" {

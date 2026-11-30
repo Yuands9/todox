@@ -27,7 +27,7 @@ const (
 	updateInterval     = 6 * time.Hour
 )
 
-var todoVersion = "0.2.20"
+var todoVersion = "0.2.21"
 var todoBuild = "本地开发构建"
 
 type todoRelease struct {
@@ -158,7 +158,7 @@ func (m *model) resetUpdateCheck() {
 		m.updateCheck.close()
 	}
 	m.updateCheck = new(todoUpdateCheck)
-	if m.settings.AutoUpdate {
+	if !isPreviewBuild() && m.settings.AutoUpdate {
 		m.updateCheck.next = time.Now().Add(updateStartupDelay)
 	}
 }
@@ -225,6 +225,11 @@ func (m *model) checkForUpdates() {
 }
 
 func (m *model) updateSettings(c ui.C, form *settingsForm, compact bool) {
+	if isPreviewBuild() {
+		ui.Wrap(c.Part("preview-updates"), "预览版通过单独的 EXE 更新。").FillWidth().Muted()
+		m.releaseHistorySettings(c.Part("history"), form, compact)
+		return
+	}
 	source := m.settings.UpdateSource
 	if source != "cnb" {
 		source = "github"
@@ -248,7 +253,7 @@ func (m *model) updateSettings(c ui.C, form *settingsForm, compact bool) {
 }
 
 func (m *model) requestUpdateCheck() {
-	if m.ctx == nil {
+	if isPreviewBuild() || m.ctx == nil {
 		return
 	}
 	if m.updateCheck == nil {

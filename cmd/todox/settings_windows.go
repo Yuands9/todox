@@ -17,7 +17,7 @@ import (
 	"todox/internal/todo"
 )
 
-const credentialService = "TodoX AI"
+var credentialService = todoAppName() + " AI"
 
 var zipFilter = []app.FileFilter{{Name: "TodoX 备份", Pattern: "*.zip"}}
 
@@ -27,6 +27,8 @@ type settingsForm struct {
 	stages                            []todo.Stage
 	focusMinutes, snoozeMinutes, keep string
 	query, secret, aiHeaders          ui.Field
+	shortcut                          shortcutRecorder
+	quietEnabled                      bool
 	aiEditing, aiAdvanced             bool
 	aiProvidersOpen, aiModelsOpen     bool
 	aiDiscard, aiCloseSettings        bool
@@ -78,8 +80,10 @@ func (m *model) openSettings() {
 	if m.restoring {
 		return
 	}
+	m.cancelShortcutRecording(m.settingsDraft)
 	form := &settingsForm{section: settingsAppearance, value: m.settings, stages: slices.Clone(m.stages),
-		focusMinutes: strconv.Itoa(m.settings.FocusMinutes), snoozeMinutes: strconv.Itoa(m.settings.SnoozeMinutes), keep: strconv.Itoa(m.settings.BackupKeep)}
+		focusMinutes: strconv.Itoa(m.settings.FocusMinutes), snoozeMinutes: strconv.Itoa(m.settings.SnoozeMinutes), keep: strconv.Itoa(m.settings.BackupKeep),
+		quietEnabled: m.settings.QuietStart != "" || m.settings.QuietEnd != ""}
 	form.secret.Secure = true
 	form.ballOpacity.Value = float32(max(1, min(100, form.value.BallOpacity)))
 	m.settingsDraft = form
@@ -93,6 +97,7 @@ func (m *model) closeSettings() {
 		m.restore = nil
 	}
 	if m.settingsDraft != nil {
+		m.cancelShortcutRecording(m.settingsDraft)
 		m.settingsDraft.stopBallPreviews()
 		m.stopAISettingsProbe(m.settingsDraft)
 		m.settingsDraft.secret = ui.Field{Secure: true}
@@ -128,6 +133,9 @@ func (m *model) returnFromSettings() {
 func (m *model) showSettingsSection(form *settingsForm, section string) {
 	form.stopBallPreviews()
 	form.query.SetText("")
+	if section != settingsShortcuts {
+		m.cancelShortcutRecording(form)
+	}
 	if section != settingsAI {
 		form.hideAIKey()
 	}
@@ -156,7 +164,7 @@ func (m *model) settingsView(c ui.C, compact bool) {
 		ui.Row(c.Part("heading")).FillWidth().Height(44).PadX(10).Gap(8).Items(ui.Center).Children(func() {
 			ui.Icon(c, settingsIcon).Size(19, 19).Color(m.theme.MutedForeground)
 			ui.Text(c, "设置").Grow(1).Bold().FontSize(20)
-			if query == "" && (form.section == settingsStages || form.section == settingsReminders || form.section == settingsShortcuts) {
+			if query == "" && (form.section == settingsStages || form.section == settingsReminders) {
 				if settingsAction(c.Part("save"), "保存设置").Clicked() {
 					c.After(func() { m.saveSettings(form) })
 				}
@@ -197,7 +205,10 @@ func (m *model) settingsView(c ui.C, compact bool) {
 					ui.Row(c.Part("search-bar")).FillWidth().MaxWidth(1020).Height(36).PadX(10).Gap(5).
 						Items(ui.Center).Radius(10).Background(m.theme.Card).Children(func() {
 						ui.Icon(c, settingsSearchIcon).Size(16, 16).Color(m.theme.MutedForeground)
-						ui.TextFieldBase(c.Part("search"), &form.query, "搜索设置", "搜索设置").Grow(1).MinWidth(0).Height(32)
+						if ui.TextFieldBase(c.Part("search"), &form.query, "搜索设置", "搜索设置").Grow(1).MinWidth(0).Height(32).Changed() &&
+							form.shortcut.action != noShortcut {
+							c.After(func() { m.cancelShortcutRecording(form) })
+						}
 					})
 					ui.Text(c.Part("section-title"), title).FontSize(21).Bold().Height(30)
 				}
@@ -271,25 +282,11 @@ func (m *model) settingsSection(c ui.C, form *settingsForm, compact bool) {
 	case settingsStorage:
 		m.storageSettings(c, form, compact)
 	case settingsShortcuts:
-		m.settingRow(c.Part("shortcuts"), "全局快捷键", "按键组合使用 Ctrl+Alt+T 格式，留空关闭。", true, func() {
-			cards := c.Part("shortcut-fields")
-			ui.Grid(cards, 180).FillWidth().Gap(8).Children(func() {
-				m.formField(cards, "快速新增", &form.value.Hotkey, "Ctrl+Alt+T")
-				m.formField(cards, "整理选中文字", &form.value.CaptureHotkey, "Ctrl+Alt+Y")
-			})
-		})
+		m.shortcutSettings(c.Part("shortcuts"), form)
 	case settingsStages:
 		m.settingRow(c.Part("stages"), "自定义进行中阶段", "阶段用于看板分栏，以及任务的开始和推进。", true, func() { m.stagesView(c, form) })
 	case settingsReminders:
-		m.settingRow(c.Part("timers"), "提醒与专注", "设置专注时长、稍后提醒及每天的免打扰时段。", true, func() {
-			grid := c.Part("timer-fields")
-			ui.Grid(grid, 145).FillWidth().Gap(9).Children(func() {
-				m.formField(grid, "专注分钟数", &form.focusMinutes, "1 到 720")
-				m.formField(grid, "稍后提醒分钟数", &form.snoozeMinutes, "10 到 180")
-				m.formField(grid, "免打扰开始", &form.value.QuietStart, "HH:MM，留空关闭")
-				m.formField(grid, "免打扰结束", &form.value.QuietEnd, "HH:MM，留空关闭")
-			})
-		})
+		m.reminderSettings(c, form)
 	case settingsAI:
 		m.aiSettings(c, form, compact)
 	case settingsUpdate:
@@ -411,7 +408,18 @@ func (m *model) ballSettings(c ui.C, form *settingsForm, compact bool) {
 					m.ball.SetDockOptions(dock)
 				}
 			}
-			ui.Text(c, fmt.Sprintf("%d%%", int(form.ballOpacity.Value))).Muted().FontSize(12).Width(34)
+			label := fmt.Sprintf("%d%%", int(form.ballOpacity.Value))
+			ui.Control(c.Part("opacity-value"), "调整浮球透明度 "+label, &ui.Handlers{Scroll: func(event gfx.ScrollEvent) gfx.EventResult {
+				return wheelStep(event, func(step int) {
+					next := max(1, min(100, int(form.ballOpacity.Value)+step))
+					if next != int(form.ballOpacity.Value) {
+						form.ballOpacity.Value = float32(next)
+						form.ballOpacityEdited = true
+					}
+				})
+			}}).Size(38, 26).Tooltip("滚动调整透明度").Draw(func(d *ui.DrawContext) {
+				d.Canvas.LabelCenter(label, d.Rect, gfx.TextStyle{Size: 12, Color: m.theme.MutedForeground})
+			})
 		})
 	})
 	if form.ballOpacityEdited && !form.ballOpacity.Dragging() {
@@ -502,17 +510,23 @@ func settingInt(value, label string, low, high int) (int, error) {
 
 func (m *model) saveSettings(form *settingsForm) {
 	settings := m.settings
-	settings.Hotkey, settings.CaptureHotkey = form.value.Hotkey, form.value.CaptureHotkey
-	settings.QuietStart, settings.QuietEnd = form.value.QuietStart, form.value.QuietEnd
+	if form.section == settingsStages {
+		if m.report(m.store.SaveConfiguration(settings, form.stages), "已保存阶段") {
+			m.reload()
+			m.reschedule()
+		}
+		return
+	}
 	var err error
-	if settings.FocusMinutes, err = settingInt(form.focusMinutes, "专注时长", 1, 720); !m.report(err, "") {
+	if settings.FocusMinutes, err = settingInt(form.focusMinutes, "专注时长", minFocusMinutes, maxFocusMinutes); !m.report(err, "") {
 		return
 	}
-	if settings.SnoozeMinutes, err = settingInt(form.snoozeMinutes, "稍后提醒时长", 10, 180); !m.report(err, "") {
+	if settings.SnoozeMinutes, err = settingInt(form.snoozeMinutes, "稍后提醒时长", minSnoozeMinutes, maxSnoozeMinutes); !m.report(err, "") {
 		return
 	}
-	settings.QuietStart, settings.QuietEnd = strings.TrimSpace(settings.QuietStart), strings.TrimSpace(settings.QuietEnd)
-	if settings.QuietStart != "" || settings.QuietEnd != "" {
+	settings.QuietStart, settings.QuietEnd = "", ""
+	if form.quietEnabled {
+		settings.QuietStart, settings.QuietEnd = form.value.QuietStart, form.value.QuietEnd
 		_, start := time.Parse("15:04", settings.QuietStart)
 		_, end := time.Parse("15:04", settings.QuietEnd)
 		if start != nil || end != nil || settings.QuietStart == settings.QuietEnd {
@@ -520,22 +534,10 @@ func (m *model) saveSettings(form *settingsForm) {
 			return
 		}
 	}
-	settings.Hotkey, settings.CaptureHotkey = strings.TrimSpace(settings.Hotkey), strings.TrimSpace(settings.CaptureHotkey)
-	if settings.Hotkey != "" && strings.EqualFold(settings.Hotkey, settings.CaptureHotkey) {
-		m.fail(errors.New("快速新增与整理选中文字需使用不同快捷键"))
-		return
-	}
-	shortcutChanged := !strings.EqualFold(settings.Hotkey, m.settings.Hotkey)
-	captureChanged := !strings.EqualFold(settings.CaptureHotkey, m.settings.CaptureHotkey)
-	if !m.report(m.updateBindings(settings, shortcutChanged, captureChanged), "") {
-		return
-	}
-	if !m.report(m.store.SaveConfiguration(settings, form.stages), "已保存设置") {
-		m.restoreBindings(shortcutChanged, captureChanged)
+	if !m.report(m.store.SaveSettings(settings), "已保存提醒设置") {
 		return
 	}
 	m.settings = settings
-	m.reload()
 	m.reschedule()
 }
 
@@ -645,7 +647,7 @@ func (m *model) applyRestore() {
 		m.application.Post(func() {
 			m.restoring, m.backupBusy = false, false
 			if m.report(err, "恢复完成，恢复前的备份保存在数据目录") {
-				settings, err := m.store.Settings()
+				settings, err := m.store.SettingsWithDefaults(todoSettingsDefaults())
 				if m.report(err, "") {
 					m.report(m.updateBindings(settings, !strings.EqualFold(settings.Hotkey, m.settings.Hotkey),
 						!strings.EqualFold(settings.CaptureHotkey, m.settings.CaptureHotkey)), "")

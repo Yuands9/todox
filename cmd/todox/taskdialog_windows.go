@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"todox/internal/todo"
 )
@@ -111,7 +112,7 @@ func (m *model) taskDialogView(c ui.C) {
 			} else {
 				m.dialogCalendar(c.Key("dates"), dialog)
 				if dialog.isReminder {
-					m.formField(c, "提醒时间", &dialog.clock, "HH:MM")
+					m.clockPicker(c.Part("clock"), "提醒时间", &dialog.clock)
 				}
 			}
 			if dialog.problem != "" {
@@ -152,7 +153,12 @@ func (m *model) dialogCalendar(c ui.C, dialog *taskDialog) {
 				Tooltip("上个月").Clicked() {
 				dialog.month = month.AddDate(0, -1, 0)
 			}
-			ui.Text(c, month.Format("2006 年 01 月")).Grow(1).TextCenter().Bold()
+			monthLabel := month.Format("2006 年 01 月")
+			ui.Control(c.Part("wheel-month"), monthLabel, &ui.Handlers{Scroll: func(event gfx.ScrollEvent) gfx.EventResult {
+				return wheelStep(event, func(direction int) { dialog.month = dialog.month.AddDate(0, -direction, 0) })
+			}}).Grow(1).Height(26).Tooltip("滚动切换月份").Draw(func(d *ui.DrawContext) {
+				d.Canvas.LabelCenter(monthLabel, d.Rect, gfx.TextStyle{Size: 14, Color: m.theme.Foreground})
+			})
 			if ui.Button(c.Key("next"), "下个月").Icon(nextIcon).IconOnly().Ghost().Size(27, 26).
 				Tooltip("下个月").Clicked() {
 				dialog.month = month.AddDate(0, 1, 0)

@@ -94,16 +94,8 @@ func main() {
 	if err := run(*dir, *previous); err != nil {
 		log.Print(err)
 		box := windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
-		box.Call(0, uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(err.Error()))), uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("TodoX"))), 0x10)
+		box.Call(0, uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(err.Error()))), uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(todoAppName()))), 0x10)
 	}
-}
-
-func defaultTodoDataDir() string {
-	dir := os.Getenv("LOCALAPPDATA")
-	if dir == "" {
-		dir, _ = os.UserConfigDir()
-	}
-	return filepath.Join(dir, "TodoX")
 }
 
 func absoluteDataDir(dir string) (string, error) {
@@ -148,15 +140,15 @@ func run(dir, previous string) (result error) {
 		defer windows.CloseHandle(mutex)
 	}
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		return errors.New("TodoX 已在运行，请从桌面浮球或系统托盘打开。")
+		return errors.New(todoAppName() + " 已在使用这个数据目录，请从系统托盘打开。")
 	}
 	if err != nil {
 		return err
 	}
 	var activation *workbenchActivation
 	defaultDir, defaultDirErr := absoluteDataDir(defaultTodoDataDir())
-	defaultInstance := defaultDirErr == nil && strings.EqualFold(dir, defaultDir)
-	if defaultInstance {
+	defaultReleaseInstance := !isPreviewBuild() && defaultDirErr == nil && strings.EqualFold(dir, defaultDir)
+	if defaultReleaseInstance {
 		activation, err = newWorkbenchActivation()
 		if err != nil {
 			log.Printf("无法注册工作台唤起事件：%v", err)
@@ -169,7 +161,7 @@ func run(dir, previous string) (result error) {
 		return fmt.Errorf("打开任务数据：%w", err)
 	}
 	defer store.Close()
-	settings, err := store.Settings()
+	settings, err := store.SettingsWithDefaults(todoSettingsDefaults())
 	if err != nil {
 		return err
 	}
@@ -183,7 +175,7 @@ func run(dir, previous string) (result error) {
 		if activation != nil {
 			activation.listen(application, func() { state.switchWindow(false, nil) })
 		}
-		if defaultInstance {
+		if defaultReleaseInstance {
 			state.workers.Go(registerCurrentTodoXCommand)
 		}
 		if previous != "" {
@@ -231,7 +223,7 @@ func (m *model) start(application *app.Application) error {
 	if err := m.store.GetJSON("ball_position", &placement); err != nil {
 		m.fail(err)
 	}
-	ball, err := desktop.NewBall(m.settings.ShowBall, m.light, m.ballAppearance(), placement,
+	ball, err := desktop.NewBall(todoAppName()+" 桌面浮球", m.settings.ShowBall, m.light, m.ballAppearance(), placement,
 		m.ballDockOptions(), func(action desktop.Action, anchor desktop.Anchor) {
 			m.application.Post(func() { m.ballAction(action, anchor) })
 		}, func(placement desktop.Placement) {
@@ -248,7 +240,7 @@ func (m *model) start(application *app.Application) error {
 		ball.Focus(m.settings.FocusEnd > time.Now().Unix())
 	}
 	m.tray, err = application.AddStatusItem(app.StatusItemConfig{
-		Icon: m.windowIcon().StatusIcon(32), Tooltip: "TodoX 待办",
+		Icon: m.windowIcon().StatusIcon(32), Tooltip: todoAppName() + " 待办",
 		OnClick: func(app.StatusClick) { m.switchWindow(m.settings.Compact, nil) },
 		Menu: func() []app.MenuItem {
 			ballTitle := "显示浮球"
@@ -261,7 +253,7 @@ func (m *model) start(application *app.Application) error {
 				{Title: "新建任务", OnSelect: func() { m.newTask(); m.switchWindow(true, nil) }},
 				{Title: ballTitle, Disabled: m.ball == nil, OnSelect: func() { m.setBallVisible(!m.settings.ShowBall) }},
 				{Title: "找回浮球", Disabled: m.ball == nil, OnSelect: m.findBall},
-				{Separator: true}, {Title: "退出 TodoX", OnSelect: m.quit},
+				{Separator: true}, {Title: "退出 " + todoAppName(), OnSelect: m.quit},
 			}
 		},
 	})
@@ -301,11 +293,11 @@ func (m *model) quit() {
 
 func (m *model) open(compact bool, origin *gfx.Point) error {
 	width, height, minWidth := 1040, 700, 660
-	title := "TodoX 工作台"
+	title := workspaceTitle(compact)
 	invalid := &m.workbenchPaint
 	if compact {
 		width, height, minWidth = panelWidth, panelHeight, 410
-		title, invalid = panelTitle, &m.panelPaint
+		invalid = &m.panelPaint
 	}
 	layout := m.workspaceLayout(compact)
 	if layout.width != 0 {
@@ -322,8 +314,12 @@ func (m *model) open(compact bool, origin *gfx.Point) error {
 		OnCloseRequest: func(func()) { m.hideWorkspace(compact) },
 		OnKey:          func(event gfx.KeyEvent) gfx.EventResult { return m.handleKey(window, event) },
 		OnShortcut:     func(event gfx.KeyEvent) gfx.EventResult { return m.handlePasteShortcut(compact, event) },
-		OnPointer:      func(event gfx.PointerEvent) gfx.EventResult { return m.trackBallPreview(window, compact, event) },
-		OnFileDrop:     m.handleFileDrop,
+		OnDeactivate: func() gfx.EventResult {
+			m.cancelShortcutRecording(m.settingsDraft)
+			return gfx.EventResult{}
+		},
+		OnPointer:  func(event gfx.PointerEvent) gfx.EventResult { return m.trackBallPreview(window, compact, event) },
+		OnFileDrop: m.handleFileDrop,
 	}
 	var err error
 	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, compact) }})
@@ -357,7 +353,7 @@ func (m *model) switchWindow(compact bool, origin *gfx.Point) {
 		return
 	}
 	if compact && origin != nil && !(*target).Maximized() {
-		desktop.MoveCurrentThreadWindow(panelTitle, desktop.Point{X: int32(origin.X), Y: int32(origin.Y)})
+		desktop.MoveCurrentThreadWindow(workspaceTitle(true), desktop.Point{X: int32(origin.X), Y: int32(origin.Y)})
 	}
 	(*target).Show()
 	m.releaseWorkspace(!compact)
@@ -373,7 +369,6 @@ func (m *model) switchWindow(compact bool, origin *gfx.Point) {
 	m.reschedule()
 }
 
-const panelTitle = "TodoX 快捷面板"
 const panelWidth = 440
 const panelHeight = 600
 
@@ -503,19 +498,9 @@ func (m *model) registerBinding(value string, current *func(), callback func()) 
 		}
 		return nil
 	}
-	parts := strings.Split(strings.ToUpper(value), "+")
-	shortcut := app.GlobalShortcut{Key: strings.TrimSpace(parts[len(parts)-1])}
-	for _, modifier := range parts[:len(parts)-1] {
-		switch strings.TrimSpace(modifier) {
-		case "CTRL":
-			shortcut.Modifiers |= gfx.ModifierControl
-		case "ALT":
-			shortcut.Modifiers |= gfx.ModifierAlt
-		case "SHIFT":
-			shortcut.Modifiers |= gfx.ModifierShift
-		default:
-			return errors.New("快捷键格式示例为 Ctrl+Alt+T")
-		}
+	shortcut, err := parseShortcut(value)
+	if err != nil {
+		return err
 	}
 	stop, err := app.RegisterGlobalShortcut(shortcut, func() { m.application.Post(callback) })
 	if err != nil {

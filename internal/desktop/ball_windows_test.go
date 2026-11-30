@@ -170,7 +170,7 @@ func TestNativeBallDesktop(t *testing.T) {
 	before, _, _ := getForeground.Call()
 	work := screenInfo(Point{}).Work
 	actions := make(chan Action, 8)
-	ball, err := NewBall(true, false, BallAppearance{Material: BallPearl, Eyes: BallEyesArc}, Placement{X: work.Left + 100, Y: work.Top + 100, Saved: true}, DockOptions{Opacity: 100},
+	ball, err := NewBall("测试浮球", true, false, BallAppearance{Material: BallPearl, Eyes: BallEyesArc}, Placement{X: work.Left + 100, Y: work.Top + 100, Saved: true}, DockOptions{Opacity: 100},
 		func(action Action, _ Anchor) { actions <- action }, func(Placement) {})
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestNativeBallDesktop(t *testing.T) {
 	ball = nil
 
 	moved := make(chan Placement, 1)
-	docked, err := NewBall(true, false, BallAppearance{}, Placement{Edge: "right", Fraction: .4, Saved: true},
+	docked, err := NewBall("测试浮球", true, false, BallAppearance{}, Placement{Edge: "right", Fraction: .4, Saved: true},
 		DockOptions{Opacity: 100, AutoHide: true}, func(action Action, _ Anchor) { actions <- action }, func(placement Placement) { moved <- placement })
 	if err != nil {
 		t.Fatal(err)

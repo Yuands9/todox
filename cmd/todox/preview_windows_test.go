@@ -79,7 +79,7 @@ func TestDesktopBallPreview(t *testing.T) {
 		if err := m.open(true, nil); err != nil {
 			return err
 		}
-		ball, err := desktop.NewBall(true, false, m.ballAppearance(), desktop.Placement{X: 380, Y: 220, Saved: true}, desktop.DockOptions{Opacity: 100},
+		ball, err := desktop.NewBall("TodoX 桌面浮球", true, false, m.ballAppearance(), desktop.Placement{X: 380, Y: 220, Saved: true}, desktop.DockOptions{Opacity: 100},
 			func(action desktop.Action, anchor desktop.Anchor) {
 				application.Post(func() { m.ballAction(action, anchor) })
 			}, func(desktop.Placement) {})
@@ -162,6 +162,7 @@ func TestDesktopBallPreview(t *testing.T) {
 
 func exerciseDesktopPreview(store *todo.Store, tasks []int64, firstStage, nextStage int64, buttons map[string]gfx.Rect,
 	atEnd func() bool, configure func(bool, bool)) error {
+	panelTitle := workspaceTitle(true)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	user := windows.NewLazySystemDLL("user32.dll")

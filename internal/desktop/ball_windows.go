@@ -175,21 +175,21 @@ type bitmapInfo struct {
 	Colors, ImportantColors uint32
 }
 
-func NewBall(visible, light bool, appearance BallAppearance, placement Placement, dock DockOptions, onAction func(Action, Anchor), onMove func(Placement)) (*Ball, error) {
+func NewBall(title string, visible, light bool, appearance BallAppearance, placement Placement, dock DockOptions, onAction func(Action, Anchor), onMove func(Placement)) (*Ball, error) {
 	ball := &Ball{closed: make(chan struct{}), placement: placement, onAction: onAction, onMove: onMove,
 		visible: visible, light: light, appearance: appearance, dock: dock}
 	if ball.dock.Opacity == 0 {
 		ball.dock.Opacity = 100
 	}
 	ready := make(chan error, 1)
-	go ball.run(ready)
+	go ball.run(title, ready)
 	if err := <-ready; err != nil {
 		return nil, err
 	}
 	return ball, nil
 }
 
-func (ball *Ball) run(ready chan<- error) {
+func (ball *Ball) run(title string, ready chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(ball.closed)
@@ -214,7 +214,7 @@ func (ball *Ball) run(ready chan<- error) {
 		ball.position = clampPoint(Point{ball.placement.X, ball.placement.Y}, work, ball.diameter)
 	}
 	window, _, err := createWindow.Call(wsExTopmost|wsExToolWindow|wsExLayered|wsExNoActivate,
-		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("TodoX 桌面浮球"))), wsPopup,
+		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(title))), wsPopup,
 		uintptr(ball.position.X), uintptr(ball.position.Y), uintptr(ball.diameter), uintptr(ball.diameter), 0, 0, instance, 0)
 	if window == 0 {
 		ready <- fmt.Errorf("创建浮球窗口：%w", err)

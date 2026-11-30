@@ -57,7 +57,7 @@ func (m *model) titlebar(c ui.C, compact bool) {
 		Gap(7).Items(ui.Center).MovesWindow().Children(func() {
 		icon := m.windowIcon()
 		ui.Image(c, gfx.Bitmap{Pix: icon.RGBA, Width: icon.Size, Height: icon.Size, Stride: icon.Size * 4}).Size(17, 17)
-		ui.Text(c, "TodoX").FontSize(13).Bold()
+		ui.Text(c, todoAppName()).FontSize(13).Bold()
 		label := "工作台"
 		if compact {
 			label = ""

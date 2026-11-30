@@ -127,7 +127,7 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 					return map[string]string{"": "关闭", "daily": "每天", "weekly": "每周"}[value]
 				}).FillWidth().Height(34).Label("备份频率")
 			})
-			m.formField(c.Part("retention"), "保留备份份数", &form.keep, "1 到 100")
+			m.numberPicker(c.Part("retention"), "保留备份份数", &form.keep, minBackupCopies, maxBackupCopies)
 		})
 		if settingsAction(c.Part("save-backup"), "保存备份设置").Disabled(form.value.AutoBackup == m.settings.AutoBackup &&
 			strings.TrimSpace(form.keep) == fmt.Sprint(m.settings.BackupKeep)).Clicked() {
@@ -154,7 +154,7 @@ func (m *model) compactStorage() {
 }
 
 func (m *model) saveBackupSettings(form *settingsForm) {
-	keep, err := settingInt(form.keep, "备份份数", 1, 100)
+	keep, err := settingInt(form.keep, "备份份数", minBackupCopies, maxBackupCopies)
 	if !m.report(err, "") {
 		return
 	}
@@ -186,7 +186,7 @@ func (m *model) aboutSettings(c ui.C, form *settingsForm, compact bool) {
 		ui.Row(c.Part("product-heading")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Image(c.Part("logo"), gfx.Bitmap{Pix: icon.RGBA, Width: icon.Size, Height: icon.Size, Stride: icon.Size * 4}).Size(52, 52).Shrink(0)
 			ui.Column(c.Part("name")).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, "TodoX").FontSize(23).Bold()
+				ui.Text(c, todoAppName()).FontSize(23).Bold()
 				ui.Wrap(c, "Windows 个人待办，支持桌面浮球、专注计时和本地备份。").FillWidth().FontSize(13).Muted()
 			})
 			if !compact {

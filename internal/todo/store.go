@@ -552,16 +552,12 @@ func (store *Store) SaveConfiguration(settings Settings, stages []Stage) error {
 }
 
 func (store *Store) Settings() (Settings, error) {
-	settings := DefaultSettings()
-	var config string
-	err := store.db.QueryRow(`SELECT value FROM settings WHERE key='app'`).Scan(&config)
-	if errors.Is(err, sql.ErrNoRows) {
-		return settings, nil
-	}
-	if err != nil {
-		return settings, err
-	}
-	return settings, json.Unmarshal([]byte(config), &settings)
+	return store.SettingsWithDefaults(DefaultSettings())
+}
+
+func (store *Store) SettingsWithDefaults(settings Settings) (Settings, error) {
+	err := store.GetJSON("app", &settings)
+	return settings, err
 }
 
 func (store *Store) SaveSettings(settings Settings) error {

@@ -37,12 +37,8 @@ func (m *model) releaseWorkspace(compact bool) {
 	}
 	layout := m.workspaceLayout(compact)
 	layout.maximized, layout.pinned = window.Maximized(), window.AlwaysOnTop()
-	title := "TodoX 工作台"
-	if compact {
-		title = panelTitle
-	}
 	if frame, ok := window.Frame(); ok && !window.Maximized() {
-		if bounds, found := desktop.CurrentThreadWindowBounds(title); found {
+		if bounds, found := desktop.CurrentThreadWindowBounds(workspaceTitle(compact)); found {
 			layout.position = desktop.Point{X: bounds.Left, Y: bounds.Top}
 			layout.width, layout.height = int(frame.Width), int(frame.Height)
 		}
@@ -65,11 +61,12 @@ func (m *model) hideWorkspace(compact bool) {
 	if window == nil {
 		return
 	}
+	m.cancelShortcutRecording(m.settingsDraft)
 	// Viva's Windows loop requires a window. A hidden 1 px notification
 	// keeps tray callbacks and timers running without keeping a workspace alive.
 	if *m.workspaceWindow(!compact) == nil && m.background == nil {
 		background, err := m.application.OpenWindow(app.Config{
-			Title: "TodoX 后台", Width: 1, Height: 1, WindowMode: app.WindowNotification,
+			Title: todoAppName() + " 后台", Width: 1, Height: 1, WindowMode: app.WindowNotification,
 		}, new(gfx.Canvas))
 		if err != nil {
 			window.Hide()

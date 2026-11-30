@@ -8,6 +8,7 @@
   <p>Windows x64 · 便携运行 · 本地数据</p>
   <p>
     <a href="https://github.com/Yuands9/todox/releases/latest/download/TodoX.exe"><strong>下载 TodoX.exe</strong></a>
+    · <a href="https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview.exe">下载独立预览版</a>
     · <a href="https://cnb.cool/yuands9/todox/-/releases">CNB 镜像</a>
     · <a href="https://github.com/Yuands9/todox/releases">版本日志</a>
   </p>
@@ -60,5 +61,7 @@ powershell -File scripts/build.ps1
 ```
 
 构建产物为 `dist/TodoX.exe` 和 `dist/TodoX-windows-x64.zip`。默认数据目录的 `TodoX.exe` 启动后会注册用户级 `TODOX_HOME`，供 EditorX 发现。开发或验证时，可用 `TodoX.exe -data-dir <目录>` 使用独立数据目录，或设置 `TODOX_REGISTER_COMMAND=0` 关闭命令注册。
+
+运行 `powershell -File scripts/build.ps1 -Preview` 可生成 `dist/preview/TodoX-Preview.exe`。双击即可与正式版同时运行，预览版的数据和设置位于 `%LOCALAPPDATA%\TodoX-Preview`。浮球和全局快捷键默认关闭，可在预览版的设置中开启。
 
 [产品设计](docs/product-design.md) · [开发方案](docs/development-plan.md) · [问题反馈](https://github.com/Yuands9/todox/issues)

@@ -1,4 +1,4 @@
-param([string]$Go = 'go', [string]$Version = '')
+param([string]$Go = 'go', [string]$Version = '', [switch]$Preview)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -9,12 +9,20 @@ try {
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
     $dist = Join-Path $root 'dist'
+    $product = 'TodoX'
+    if ($Preview) {
+        $dist = Join-Path $dist 'preview'
+        $product = 'TodoX-Preview'
+    }
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-    $exe = Join-Path $dist 'TodoX.exe'
+    $exe = Join-Path $dist "$product.exe"
     $stagedExe = Join-Path $dist ("TodoX-build-{0}.exe" -f [Guid]::NewGuid().ToString('N'))
     $buildDate = Get-Date -Format 'yyyy-MM-dd'
     $buildFlags = "-s -w -H windowsgui -X main.todoBuild=$buildDate"
+    if ($Preview) {
+        $buildFlags += ' -X main.todoPreview=1'
+    }
     if ($Version -ne '') {
         if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must use X.Y.Z format' }
         $buildFlags += " -X main.todoVersion=$Version"
@@ -50,7 +58,7 @@ try {
     $sections += Get-Content -LiteralPath (Join-Path $root 'cmd/todox/assets/pinyin-LICENSE.txt') -Raw -Encoding UTF8
     [System.IO.File]::WriteAllLines($notices, [string[]]$sections, [System.Text.Encoding]::UTF8)
 
-    $archive = Join-Path $dist 'TodoX-windows-x64.zip'
+    $archive = Join-Path $dist "$product-windows-x64.zip"
     Compress-Archive -LiteralPath @($exe, (Join-Path $root 'README.md'), $notices) -DestinationPath $archive -Force
     Get-FileHash -LiteralPath $archive -Algorithm SHA256
 } finally {

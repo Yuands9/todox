@@ -87,7 +87,7 @@ func (m *model) releaseHistorySettings(c ui.C, form *settingsForm, compact bool)
 		} else if check != nil && check.download != nil {
 			label, icon = "查看下载进度", updateAvailableIcon
 		}
-		if ui.Button(c.Part("check"), label).Icon(icon).Height(34).PadX(12).Radius(9).Shrink(0).Clicked() {
+		if !isPreviewBuild() && ui.Button(c.Part("check"), label).Icon(icon).Height(34).PadX(12).Radius(9).Shrink(0).Clicked() {
 			c.After(m.requestUpdateCheck)
 		}
 		if settingsLink(c.Part("github"), "GitHub Releases").Clicked() {
@@ -159,7 +159,7 @@ func (m *model) releaseHistoryEntry(c ui.C, form *settingsForm, release todoRele
 			}
 			ui.Slot(c).Grow(1)
 			switch {
-			case strings.TrimPrefix(release.Tag, "v") == todoVersion:
+			case !isPreviewBuild() && strings.TrimPrefix(release.Tag, "v") == todoVersion:
 				ui.Text(c, "当前版本").Shrink(0).FontSize(12).Color(m.theme.Success)
 			case newer:
 				ui.Text(c, "有新版本").Shrink(0).FontSize(12).Color(m.theme.Success)
