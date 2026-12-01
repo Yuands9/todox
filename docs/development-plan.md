@@ -58,8 +58,20 @@ flowchart LR
 
 ## 本机实现与验证
 
-Windows x64 交付包由 Go 1.27.4、Viva `v0.6.10` 和 SQLite 构建。工作台、快捷面板与悬停预览由 Viva 渲染，常驻浮球使用 Win32 分层窗口。窗口自身的鼠标命中与焦点交给 Windows，切换面板由 Viva 应用线程处理。程序和 SQLite 数据分别位于解压目录和 `%LOCALAPPDATA%\TodoX`。
+Windows x64 交付包使用 Go 1.26 或更新版本、Viva `v0.6.10` 和 SQLite。工作台、快捷面板与悬停预览由 Viva 渲染，常驻浮球使用 Win32 分层窗口。窗口自身的鼠标命中与焦点交给 Windows，切换面板由 Viva 应用线程处理。
+
+| 模块 | 主要入口 |
+| --- | --- |
+| 外形选择、预览及动效 | [设置与预览](../cmd/todox/ball_preview_settings_windows.go) · [浮球渲染](../internal/desktop/ball_art_windows.go) · [外形与材质](../internal/desktop/ball_companion_windows.go) |
+| 鼠标命中和吸附 | [Win32 浮球](../internal/desktop/ball_windows.go) · [浮球停靠](../internal/desktop/ball_dock_windows.go) |
+| 时段选择与提醒调度 | [时间控件](../cmd/todox/value_picker_windows.go) · [提醒计算](../cmd/todox/timers_windows.go) |
+| 数据隔离与 EditorX | [构建渠道](../cmd/todox/build_channel_windows.go) · [工作台唤起](../cmd/todox/workbench_activation_windows.go) |
+
+- 浮球渲染与命中共用外形轮廓。桌宠底图在首次使用对应款式时生成一次，悬停帧复用底图。收起更多外形时，设置页按需生成已显示款式的缩略图。
+- 正式版与预览版由同一份源码构建。预览版用 `scripts/build.ps1 -Preview`，默认数据库在 `%LOCALAPPDATA%\TodoX-Preview`。正式版默认数据库在 `%LOCALAPPDATA%\TodoX`，默认实例提供 EditorX 工作台唤起事件。
 
 - Windows 桌面测试验证了圆内命中、透明角穿透、不抢前台焦点及点击指令分发。界面实测覆盖中文标题录入、两个界面共享任务、快捷面板完成任务、拼音首字母搜索、文本选区进入草稿以及拖动任务排期和撤销。解压 ZIP 重启后可载入已保存任务。
 - 本地数据测试覆盖阶段改名与排序、重复完成幂等、步骤与附件继承、备份恢复和损坏备份拒绝。模型使用本机模拟接口验证成功响应与服务失败，Windows OCR 使用合成图片独立验证。
 - 实机只有一块显示器。混合 DPI 双屏、拔屏恢复、中文输入法候选框和具体截图工具配合仍需对应环境验收。旧任务迁移需 PomeTodo 0.2.17 的导出样本。
+
+测试命令、手动覆盖范围与发布复核见 [测试用例与验收清单](testing.md)。

@@ -64,4 +64,4 @@ powershell -File scripts/build.ps1
 
 运行 `powershell -File scripts/build.ps1 -Preview` 可生成 `dist/preview/TodoX-Preview.exe`。双击即可与正式版同时运行，预览版的数据和设置位于 `%LOCALAPPDATA%\TodoX-Preview`。浮球和全局快捷键默认关闭，可在预览版的设置中开启。
 
-[产品设计](docs/product-design.md) · [开发方案](docs/development-plan.md) · [问题反馈](https://github.com/Yuands9/todox/issues)
+[产品设计](docs/product-design.md) · [开发方案](docs/development-plan.md) · [测试用例](docs/testing.md) · [问题反馈](https://github.com/Yuands9/todox/issues)
