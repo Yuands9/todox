@@ -104,14 +104,29 @@ func TestReminderValuePickersUseClicksAndWheel(t *testing.T) {
 	scroll("button:增加专注分钟数", -120)
 	check(session.ClickLabel("button:减少稍后提醒分钟数"))
 	check(session.ClickLabel("switch:免打扰"))
+	startMinute, err := session.Locate("combobox:免打扰开始分钟")
+	check(err)
+	endHour, err := session.Locate("combobox:免打扰结束小时")
+	check(err)
+	if gap := endHour.Bounds.X - (startMinute.Bounds.X + startMinute.Bounds.Width); gap < 20 {
+		t.Fatalf("quiet-hour start and end are too close: gap=%g", gap)
+	}
+	for _, label := range []string{"button:增加免打扰开始分钟", "button:减少免打扰结束小时"} {
+		if _, err := session.Locate(label); err == nil {
+			t.Fatalf("quiet hours still show a stepper: %s", label)
+		}
+	}
 	check(session.ClickLabel("combobox:免打扰开始小时"))
 	check(session.ClickLabel("option:23"))
-	scroll("button:增加免打扰开始分钟", -120)
+	check(session.ClickLabel("combobox:免打扰开始分钟"))
+	check(session.ClickLabel("option:01"))
+	check(session.ClickLabel("combobox:免打扰结束小时"))
+	check(session.ClickLabel("option:08"))
 	check(session.ClickLabel("button:保存设置"))
 	saved, err := store.Settings()
 	check(err)
 	if saved.FocusMinutes != 27 || saved.SnoozeMinutes != minSnoozeMinutes ||
-		saved.QuietStart != "23:01" || saved.QuietEnd != quietEndDefault {
+		saved.QuietStart != "23:01" || saved.QuietEnd != "08:00" {
 		t.Fatalf("incorrect reminder settings after click and wheel: focus=%d snooze=%d quiet=%q–%q",
 			saved.FocusMinutes, saved.SnoozeMinutes, saved.QuietStart, saved.QuietEnd)
 	}

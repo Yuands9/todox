@@ -244,13 +244,19 @@ func TestBallAppearancePicker(t *testing.T) {
 	if material, eyes := settings.BallAppearanceKeys(); material != "classic" || eyes != "c" {
 		t.Fatalf("legacy appearance was not migrated: %q, %q", material, eyes)
 	}
+	for _, removed := range []string{"color-bean", "sunset-star", "crescent-cloud"} {
+		settings.BallMaterial = removed
+		if material, eyes := settings.BallAppearanceKeys(); material != "classic" || eyes != "c" {
+			t.Fatalf("removed style %q did not fall back to classic while keeping eyes: %q, %q", removed, material, eyes)
+		}
+	}
 	form := &settingsForm{section: settingsBall, value: settings}
 	form.value.Theme = "light"
 	m := &model{store: store, settings: settings, settingsDraft: form, theme: seriesTheme(false)}
 	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
 		ui.Column(c).FillWidth().Gap(8).Children(func() { m.ballAppearancePicker(c, form, true) })
 	}})
-	config := app.Config{Width: 372, Height: 360, OnPointer: func(event gfx.PointerEvent) gfx.EventResult {
+	config := app.Config{Width: 372, Height: 620, OnPointer: func(event gfx.PointerEvent) gfx.EventResult {
 		return m.trackBallPreview(nil, true, event)
 	}}
 	session, err := headless.Open(ui.Configure(page, config), nil, headless.Options{Strict: true})
@@ -259,11 +265,33 @@ func TestBallAppearancePicker(t *testing.T) {
 	}
 	defer session.Close()
 	preview := form.ballPreview(true)
+	extraStyles := []string{"白帆", "冰雾", "猫猫", "果冻", "夹心麻薯", "青瓷键"}
+	checkHiddenStyles := func(labels []string) {
+		t.Helper()
+		for _, label := range labels {
+			if _, err := session.Locate(label); err == nil {
+				t.Errorf("unexpected visible style %q", label)
+			}
+		}
+	}
+	checkHiddenStyles(extraStyles)
+	for _, thumbnail := range preview.materials[basicBallStyles:] {
+		if thumbnail.Width != 0 {
+			t.Fatal("the collapsed picker generated hidden thumbnails")
+		}
+	}
+	if err := session.ClickLabel("查看更多"); err != nil {
+		t.Fatal(err)
+	}
+	checkHiddenStyles([]string{"拼色豆", "日落星", "月牙云", "墨耳"})
 	for _, step := range []struct{ label, material, eyes string }{
-		{"月白", "pearl", "c"},
-		{"B 弧线眼", "pearl", "b"},
-		{"经典", "classic", "b"},
-		{"A 豆眼", "classic", "a"},
+		{"青瓷键", "ceramic-key", "c"},
+		{"白帆", "white-satin", "c"},
+		{"冰雾", "ice-mist", "c"},
+		{"猫猫", "folded-ear", "c"},
+		{"果冻", "jelly-ghost", "c"},
+		{"夹心麻薯", "layered-mochi", "c"},
+		{"B 弧线眼", "layered-mochi", "b"},
 	} {
 		if err := session.ClickLabel(step.label); err != nil {
 			t.Fatal(err)
@@ -277,6 +305,14 @@ func TestBallAppearancePicker(t *testing.T) {
 		if saved.Theme != settings.Theme || form.value.Theme != "light" {
 			t.Fatal("choosing a ball appearance changed an unrelated setting")
 		}
+	}
+	selected := preview.appearance
+	if err := session.ClickLabel("收起"); err != nil {
+		t.Fatal(err)
+	}
+	checkHiddenStyles(extraStyles)
+	if preview.appearance != selected {
+		t.Fatal("collapsing more styles changed the selected appearance")
 	}
 	for _, hit := range session.Snapshot().Hits {
 		if hit.Label == "浮球搭配预览" {
@@ -309,13 +345,19 @@ func TestBallAnimationSwitchPersists(t *testing.T) {
 	m := &model{store: store, settings: settings, theme: seriesTheme(false)}
 	form := &settingsForm{value: settings}
 	form.ballOpacity.Value = float32(settings.BallOpacity)
-	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles,
-		View: func(c ui.C) { m.ballSettings(c, form, false) }})
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
+		ui.Scroll(c).Fill().Scrollbars().Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Children(func() { m.ballSettings(c, form, false) })
+		})
+	}})
 	session, err := headless.Open(ui.Configure(page, app.Config{Width: 780, Height: 700}), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	if err := session.Scroll(gfx.ScrollEvent{X: 350, Y: 600, DeltaY: 500, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
 	for _, enabled := range []bool{false, true} {
 		if err := session.ClickLabel("浮球动画"); err != nil {
 			t.Fatal(err)

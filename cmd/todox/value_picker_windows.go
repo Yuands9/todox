@@ -78,32 +78,37 @@ func (m *model) numberPicker(c ui.C, label string, value *string, low, high int)
 	})
 }
 
-func (m *model) clockPicker(c ui.C, label string, value *string) {
+func (m *model) clockPicker(c ui.C, label string, value *string, steppers bool) {
 	at, _ := time.Parse("15:04", *value)
 	hour, minute := clockHours[at.Hour()], clockMinutes[at.Minute()]
+	update := func() { *value = hour + ":" + minute }
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, label).Muted().FontSize(12)
 		ui.Row(c.Part("clock")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-			m.clockPart(c.Part("hours"), label+"小时", &hour, clockHours, func() { *value = hour + ":" + minute })
+			m.clockPart(c.Part("hours"), label+"小时", &hour, clockHours, steppers, update)
 			ui.Text(c.Part("colon"), ":").Shrink(0).Muted()
-			m.clockPart(c.Part("minutes"), label+"分钟", &minute, clockMinutes, func() { *value = hour + ":" + minute })
+			m.clockPart(c.Part("minutes"), label+"分钟", &minute, clockMinutes, steppers, update)
 		})
 	})
 }
 
-func (m *model) clockPart(c ui.C, label string, value *string, choices []string, changed func()) {
+func (m *model) clockPart(c ui.C, label string, value *string, choices []string, steppers bool, changed func()) {
 	adjust := func(step int) {
 		number, _ := strconv.Atoi(*value)
 		*value = choices[(number+step+len(choices))%len(choices)]
 		changed()
 	}
 	ui.Row(c).Grow(1).MinWidth(0).Gap(3).Items(ui.Center).Children(func() {
-		m.stepperButton(c.Part("decrease"), "减少"+label, subtractIcon, -1, adjust)
+		if steppers {
+			m.stepperButton(c.Part("decrease"), "减少"+label, subtractIcon, -1, adjust)
+		}
 		if ui.Select(c.Part("value"), value, choices, func(value string) string { return value }).
 			Label(label).Grow(1).MinWidth(40).Height(32).Changed() {
 			changed()
 		}
-		m.stepperButton(c.Part("increase"), "增加"+label, addIcon, 1, adjust)
+		if steppers {
+			m.stepperButton(c.Part("increase"), "增加"+label, addIcon, 1, adjust)
+		}
 	})
 }
 
@@ -124,8 +129,8 @@ func (m *model) reminderSettings(c ui.C, form *settingsForm) {
 	if _, err := time.Parse("15:04", form.value.QuietEnd); err != nil {
 		form.value.QuietEnd = quietEndDefault
 	}
-	ui.Grid(c.Part("quiet-hours"), 225).FillWidth().Gap(10).Children(func() {
-		m.clockPicker(c.Part("start"), "免打扰开始", &form.value.QuietStart)
-		m.clockPicker(c.Part("end"), "免打扰结束", &form.value.QuietEnd)
+	ui.Grid(c.Part("quiet-hours"), 155).FillWidth().MaxWidth(470).Gap(24).Children(func() {
+		m.clockPicker(c.Part("start"), "免打扰开始", &form.value.QuietStart, false)
+		m.clockPicker(c.Part("end"), "免打扰结束", &form.value.QuietEnd, false)
 	})
 }

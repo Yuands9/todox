@@ -43,7 +43,7 @@ func TestBallPixels(t *testing.T) {
 
 func testBallAppearances() []BallAppearance {
 	var appearances []BallAppearance
-	for material := BallClassic; material <= BallPearl; material++ {
+	for material := BallClassic; material <= BallIceMist; material++ {
 		for eyes := BallEyesBean; eyes <= BallEyesPixel; eyes++ {
 			appearances = append(appearances, BallAppearance{Material: material, Eyes: eyes})
 		}
@@ -69,8 +69,10 @@ func TestBallAppearanceArtwork(t *testing.T) {
 }
 
 func TestBallAppearanceMotionPreview(t *testing.T) {
-	if ParseBallAppearance("", "") != (BallAppearance{}) || ParseBallAppearance("pearl", "b") != (BallAppearance{Material: BallPearl, Eyes: BallEyesArc}) {
-		t.Fatal("default or pearl with arc eyes is incorrect")
+	if ParseBallAppearance("", "") != (BallAppearance{}) ||
+		ParseBallAppearance("pearl", "b") != (BallAppearance{Material: BallPearl, Eyes: BallEyesArc}) ||
+		ParseBallAppearance("ceramic-key", "b") != (BallAppearance{Material: BallCeramicKey, Eyes: BallEyesArc}) {
+		t.Fatal("appearance or independently selected eyes were not parsed")
 	}
 	for _, appearance := range testBallAppearances() {
 		left := BallMotionPreview(64, false, appearance, -1, 0, 200*time.Millisecond, 1)
@@ -81,6 +83,39 @@ func TestBallAppearanceMotionPreview(t *testing.T) {
 		if bytes.Equal(left, right) || bytes.Equal(right, celebrating) || !bytes.Equal(settled, right) ||
 			!bytes.Equal(resting, BallPreview(64, false, appearance)) {
 			t.Fatalf("appearance %v did not follow, celebrate once and return to rest", appearance)
+		}
+	}
+}
+
+func TestCeramicKeyUsesNonCircularOutline(t *testing.T) {
+	// The shoulder is wider than a circle, and the extreme corner is still transparent.
+	if ballBodyDistance(BallCeramicKey, .84, -.68) <= 0 ||
+		ballBodyDistance(BallClassic, .84, -.68) >= 0 ||
+		ballBodyDistance(BallCeramicKey, 1, -.90) >= 0 {
+		t.Fatal("ceramic key outline lost its rounded shoulder or corner")
+	}
+}
+
+func TestCompanionClickOutline(t *testing.T) {
+	for _, point := range []struct {
+		material BallMaterial
+		x, y     float64
+		inside   bool
+	}{
+		{BallCat, -.58, -.87, true},
+		{BallCat, .58, -.87, true},
+		{BallCat, 0, -.88, false},
+		{BallCat, -.75, -.89, false},
+		{BallCat, .75, -.89, false},
+		{BallJellyGhost, 0, .83, true},
+		{BallLayeredMochi, 0, .98, false},
+		{BallWhiteSatin, 0, .84, true},
+		{BallWhiteSatin, .92, -.83, false}, // The sparkle is decorative.
+		{BallIceMist, .82, -.59, true},
+		{BallIceMist, 1.09, .57, false}, // The mist is decorative.
+	} {
+		if (ballBodyDistance(point.material, point.x, point.y) >= 0) != point.inside {
+			t.Errorf("material %v has the wrong hit outline at (%g, %g)", point.material, point.x, point.y)
 		}
 	}
 }

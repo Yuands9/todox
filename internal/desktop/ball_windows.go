@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"math"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -326,7 +325,7 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 		radius := (ballRadius + face.growth) * center
 		x := (float64(point.X-ball.position.X) + .5 - center) / radius
 		y := (float64(point.Y-ball.position.Y) + .5 - center*(1-ballCenterOffset-ballLiftFactor*face.up)) / radius
-		if (1-math.Hypot(x, y))*radius < -.5 {
+		if ballBodyDistance(ball.appearance.Material, x, y)*radius < -.5 {
 			return ^uintptr(0) // HTTRANSPARENT, including the shadow.
 		}
 		return 1 // HTCLIENT

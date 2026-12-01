@@ -44,6 +44,7 @@ type settingsForm struct {
 	aboutCopied                       bool
 	ballOpacity                       ui.SliderState
 	ballOpacityEdited                 bool
+	showMoreBallStyles                bool
 	ballPreviews                      [2]ballAppearancePreview
 }
 
@@ -395,7 +396,7 @@ func (m *model) ballSettings(c ui.C, form *settingsForm, compact bool) {
 			c.After(m.findBall)
 		}
 	})
-	m.settingRow(c.Part("floating-ball"), "浮球外观", "选择材质和眼睛，悬停预览视线跟随和完成动画。", true, func() {
+	m.settingRow(c.Part("floating-ball"), "浮球外观", "选择外形和眼睛，悬停预览视线跟随和完成动画。", true, func() {
 		m.ballAppearancePicker(c.Part("ball-appearance"), form, compact)
 	})
 	m.settingRow(c.Part("opacity"), "浮球透明度", "1% 最淡，100% 完全显示。", compact, func() {

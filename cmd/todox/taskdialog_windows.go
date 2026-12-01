@@ -112,7 +112,7 @@ func (m *model) taskDialogView(c ui.C) {
 			} else {
 				m.dialogCalendar(c.Key("dates"), dialog)
 				if dialog.isReminder {
-					m.clockPicker(c.Part("clock"), "提醒时间", &dialog.clock)
+					m.clockPicker(c.Part("clock"), "提醒时间", &dialog.clock, true)
 				}
 			}
 			if dialog.problem != "" {

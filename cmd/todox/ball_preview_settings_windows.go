@@ -13,10 +13,15 @@ import (
 const ballSamplePixels = 176
 const ballThumbnailPixels = 64
 const ballPreviewFrame = 16 * time.Millisecond
+const basicBallStyles = 2
 
 var ballMaterials = [...]struct{ key, label string }{
 	{"classic", "经典"}, {"pearl", "月白"},
+	{"white-satin", "白帆"}, {"ice-mist", "冰雾"}, {"folded-ear", "猫猫"},
+	{"jelly-ghost", "果冻"}, {"layered-mochi", "夹心麻薯"}, {"ceramic-key", "青瓷键"},
 }
+var collapseBallStylesIcon = toolbarIcon(gfx.MoveTo(6, 15), gfx.LineTo(12, 9), gfx.LineTo(18, 15))
+
 var ballEyes = [...]struct{ key, label string }{
 	{"a", "A 豆眼"}, {"b", "B 弧线眼"}, {"c", "C 星屑眼"}, {"d", "D 像素眼"},
 }
@@ -76,12 +81,11 @@ func (preview *ballAppearancePreview) prepare(light bool, material, eyes string)
 	if preview.sample.Width != 0 && preview.appearance == appearance && preview.light == light {
 		return
 	}
+	if preview.appearance.Eyes != appearance.Eyes || preview.light != light {
+		clear(preview.materials[:])
+	}
 	preview.light, preview.appearance = light, appearance
 	preview.sample = ballBitmap(ballSamplePixels, desktop.BallPreview(ballSamplePixels, light, appearance))
-	for i, option := range ballMaterials {
-		look := desktop.ParseBallAppearance(option.key, eyes)
-		preview.materials[i] = ballBitmap(ballThumbnailPixels, desktop.BallPreview(ballThumbnailPixels, light, look))
-	}
 	for i, option := range ballEyes {
 		look := desktop.ParseBallAppearance(material, option.key)
 		preview.eyes[i] = ballBitmap(ballThumbnailPixels, desktop.BallPreview(ballThumbnailPixels, light, look))
@@ -114,15 +118,42 @@ func (m *model) ballAppearancePicker(c ui.C, form *settingsForm, compact bool) {
 		HitWith(id, "浮球搭配预览", gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Children(func() {
 		preview.draw(sample.Part("ball"), id, 108, preview.sample, preview.appearance)
 	})
-	ui.Text(c.Part("material-label"), "材质").FontSize(12).Muted()
-	ui.Row(c.Part("materials")).FillWidth().Gap(6).Children(func() {
-		for i, option := range ballMaterials {
-			look := desktop.ParseBallAppearance(option.key, eyes)
-			if m.ballAppearanceChoice(c.Key(option.key), preview, option.label, preview.materials[i], look) {
-				c.After(func() { m.selectBallAppearance(form, option.key, eyes) })
-			}
+	chooseMaterial := func(i int) {
+		option := ballMaterials[i]
+		look := desktop.ParseBallAppearance(option.key, eyes)
+		if preview.materials[i].Width == 0 {
+			preview.materials[i] = ballBitmap(ballThumbnailPixels, desktop.BallPreview(ballThumbnailPixels, m.light, look))
+		}
+		if m.ballAppearanceChoice(c.Key(option.key), preview, option.label, preview.materials[i], look) {
+			c.After(func() { m.selectBallAppearance(form, option.key, eyes) })
+		}
+	}
+	ui.Row(c.Part("material-heading")).FillWidth().Items(ui.Center).Children(func() {
+		ui.Text(c.Part("material-label"), "外形").Grow(1).FontSize(12).Muted()
+		label, icon := "查看更多", downIcon
+		if form.showMoreBallStyles {
+			label, icon = "收起", collapseBallStylesIcon
+		}
+		if ui.Button(c.Part("more-styles"), label).Icon(icon).Ghost().Height(25).PadX(6).FontSize(12).Clicked() {
+			c.After(func() {
+				form.showMoreBallStyles = !form.showMoreBallStyles
+				preview.stop()
+				m.repaint()
+			})
 		}
 	})
+	ui.Row(c.Part("materials")).FillWidth().Gap(6).Children(func() {
+		for i := range basicBallStyles {
+			chooseMaterial(i)
+		}
+	})
+	if form.showMoreBallStyles {
+		ui.Grid(c.Part("more-materials"), 100).FillWidth().Gap(6).Children(func() {
+			for i := basicBallStyles; i < len(ballMaterials); i++ {
+				chooseMaterial(i)
+			}
+		})
+	}
 	ui.Text(c.Part("eye-label"), "眼睛").FontSize(12).Muted()
 	ui.Row(c.Part("eyes")).FillWidth().Gap(6).Children(func() {
 		for i, option := range ballEyes {
