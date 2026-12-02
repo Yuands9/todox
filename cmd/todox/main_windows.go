@@ -388,6 +388,11 @@ func (m *model) ballAction(action desktop.Action, anchor desktop.Anchor) {
 	case desktop.NewTask:
 		m.newTask()
 		m.switchWindow(true, m.panelPopupPosition(anchor))
+	case desktop.NewProject:
+		m.switchWindow(false, nil)
+		if m.workbench != nil {
+			m.newProject()
+		}
 	case desktop.OpenWorkbench:
 		m.switchWindow(false, nil)
 	case desktop.ToggleFocus:

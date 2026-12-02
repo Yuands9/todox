@@ -1,4 +1,4 @@
-package desktop
+package assets
 
 import (
 	"bytes"
@@ -8,10 +8,10 @@ import (
 	"image/png"
 )
 
-//go:embed assets/tx-dark.png
+//go:embed tx-dark.png
 var darkTilePNG []byte
 
-//go:embed assets/tx-light.png
+//go:embed tx-light.png
 var lightTilePNG []byte
 
 var darkTile = decodeIcon(darkTilePNG)

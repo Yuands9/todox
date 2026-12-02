@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -321,44 +320,7 @@ func (m *model) visibleTasks(filter string, now time.Time) []todo.Task {
 }
 
 func (m *model) compareTaskOrder(a, b todo.Task) int {
-	aDone, bDone := a.State == todo.Done, b.State == todo.Done
-	if aDone != bDone {
-		if aDone {
-			return 1
-		}
-		return -1
-	}
-	if aDone {
-		if order := cmp.Compare(b.CompletedAt, a.CompletedAt); order != 0 {
-			return order
-		}
-	} else {
-		if a.Urgent != b.Urgent {
-			if a.Urgent {
-				return -1
-			}
-			return 1
-		}
-		if m.settings.SortByDue {
-			if order := compareDue(a, b); order != 0 {
-				return order
-			}
-		}
-	}
-	if order := cmp.Compare(b.CreatedAt, a.CreatedAt); order != 0 {
-		return order
-	}
-	return cmp.Compare(b.ID, a.ID)
-}
-
-func compareDue(a, b todo.Task) int {
-	if a.Due == "" && b.Due != "" {
-		return 1
-	}
-	if b.Due == "" && a.Due != "" {
-		return -1
-	}
-	return cmp.Compare(a.Due, b.Due)
+	return compareTaskOrder(a, b, m.settings.SortByDue)
 }
 
 func stateLabel(state todo.State) string {
@@ -602,20 +564,23 @@ func (m *model) syncDraftDue(id int64, due string) {
 	form.original.Due = due
 }
 
+func (m *model) reactToAction(reaction desktop.BallReaction) {
+	if reaction != 0 && m.ball != nil {
+		m.ball.React(reaction)
+	}
+}
+
 func (m *model) setState(task todo.Task, state todo.State, stageID int64) {
 	if m.report(m.store.SetState(task.ID, state, stageID, time.Now()), "已更新任务状态") {
-		if m.ball != nil {
-			switch {
-			case state == todo.Done && task.State != todo.Done:
-				m.ball.React(desktop.BallCompleted)
-			case state == todo.Active && (task.State != todo.Active || task.StageID != stageID):
-				m.ball.React(desktop.BallProgress)
-			}
+		reaction := taskStateReaction(task.State, state)
+		if state == todo.Active && state == task.State && task.StageID != stageID {
+			reaction = desktop.BallProgress
 		}
+		m.reactToAction(reaction)
 		if m.draft != nil && m.draft.task.ID == task.ID {
-			m.draft.task.State = state
+			m.draft.task.State, m.draft.original.State = state, state
 			if state == todo.Active || state == todo.Pending {
-				m.draft.task.StageID = stageID
+				m.draft.task.StageID, m.draft.original.StageID = stageID, stageID
 			}
 		}
 		if task.Repeat != todo.NoRepeat && state == todo.Done {

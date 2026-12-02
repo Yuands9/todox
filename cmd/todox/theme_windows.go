@@ -5,7 +5,7 @@ import (
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"todox/internal/desktop"
+	"todox/internal/desktop/assets"
 )
 
 const (
@@ -98,8 +98,8 @@ func seriesTheme(light bool) gfx.Theme {
 	return theme
 }
 
-var darkIcon = app.WindowIcon{Size: 64, RGBA: desktop.Icon(64, false)}
-var lightIcon = app.WindowIcon{Size: 64, RGBA: desktop.Icon(64, true)}
+var darkIcon = app.WindowIcon{Size: 64, RGBA: assets.Icon(64, false)}
+var lightIcon = app.WindowIcon{Size: 64, RGBA: assets.Icon(64, true)}
 
 func (m *model) windowIcon() app.WindowIcon {
 	if m.light {

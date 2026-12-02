@@ -23,14 +23,24 @@ try {
     if ($Preview) {
         $buildFlags += ' -X main.todoPreview=1'
     }
-    if ($Version -ne '') {
-        if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must use X.Y.Z format' }
-        $buildFlags += " -X main.todoVersion=$Version"
+    if ($Version -eq '') {
+        $versionLine = Select-String -LiteralPath (Join-Path $root 'cmd/todox/releases.go') -Pattern '^var todoVersion = "([0-9.]+)"$'
+        if (-not $versionLine) { throw 'Could not read the TodoX version' }
+        $Version = $versionLine.Matches[0].Groups[1].Value
     }
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must use X.Y.Z format' }
+    $buildFlags += " -X main.todoVersion=$Version"
     & $Go build -trimpath -ldflags $buildFlags -o $stagedExe ./cmd/todox
     if ($LASTEXITCODE -ne 0) { throw 'TodoX build failed' }
-    & $Go run ./tools/package $stagedExe
-    if ($LASTEXITCODE -ne 0) { throw 'TodoX icon packaging failed' }
+    try {
+        $env:GOOS = (& $Go env GOHOSTOS)
+        $env:GOARCH = (& $Go env GOHOSTARCH)
+        & $Go run ./tools/package -version $Version -name $product $stagedExe
+        if ($LASTEXITCODE -ne 0) { throw 'TodoX resource packaging failed' }
+    } finally {
+        $env:GOOS = 'windows'
+        $env:GOARCH = 'amd64'
+    }
     Move-Item -LiteralPath $stagedExe -Destination $exe -Force
 
     $notices = Join-Path $dist 'THIRD-PARTY-NOTICES.txt'
@@ -59,7 +69,7 @@ try {
     [System.IO.File]::WriteAllLines($notices, [string[]]$sections, [System.Text.Encoding]::UTF8)
 
     $archive = Join-Path $dist "$product-windows-x64.zip"
-    Compress-Archive -LiteralPath @($exe, (Join-Path $root 'README.md'), $notices) -DestinationPath $archive -Force
+    Compress-Archive -LiteralPath @($exe, (Join-Path $root 'README.md'), (Join-Path $root 'README.en.md'), $notices) -DestinationPath $archive -Force
     Get-FileHash -LiteralPath $archive -Algorithm SHA256
 } finally {
     if ($stagedExe -and (Test-Path -LiteralPath $stagedExe)) {

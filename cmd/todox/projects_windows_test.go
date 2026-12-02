@@ -49,6 +49,10 @@ func TestProjectAndPersonalTaskEntryPoints(t *testing.T) {
 	click("项目")
 	click("新建项目")
 	typeAt("项目名称", "个人工具重构")
+	m.newProject()
+	if m.projectPage.edit.project.Name != "个人工具重构" {
+		t.Fatal("再次新建项目覆盖了未保存的项目名称")
+	}
 	click("保存项目")
 	project := m.project(m.projectPage.id)
 	if len(project.Phases) != 4 || project.CurrentPhase().Name != "规划" {

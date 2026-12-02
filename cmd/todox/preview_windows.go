@@ -340,22 +340,25 @@ func (m *model) completePreviewStep(id int64) {
 		return
 	}
 	if completed {
-		if form := m.draft; form != nil && form.task.ID == id {
-			for _, steps := range [][]todo.Step{form.original.Steps, form.task.Steps} {
-				if index := slices.IndexFunc(steps, func(step todo.Step) bool { return step.Position == position }); index >= 0 {
-					steps[index].Done = true
-				}
-			}
-		}
-		if m.ball != nil {
-			m.ball.React(desktop.BallProgress)
-		}
+		m.syncDraftStep(id, position, true)
+		m.reactToAction(desktop.BallStepCompleted)
 	}
 	m.refreshTask(id)
 }
 
+func (m *model) syncDraftStep(id int64, position int, done bool) {
+	if form := m.draft; form != nil && form.task.ID == id {
+		for _, steps := range [][]todo.Step{form.original.Steps, form.task.Steps} {
+			if index := slices.IndexFunc(steps, func(step todo.Step) bool { return step.Position == position }); index >= 0 {
+				steps[index].Done = done
+			}
+		}
+	}
+}
+
 func (m *model) previewTaskMetadata(c ui.C, task todo.Task, now time.Time) {
 	ui.Row(c).FillWidth().MinHeight(14).Gap(6).Items(ui.Center).Children(func() {
+		m.taskStateBadge(c.Part("state"), task.State)
 		if task.ProjectFollowUp {
 			at := time.Unix(task.ReminderAt, 0).Local().Format("01-02 15:04")
 			ui.Text(c.Part("follow-up"), "待跟进 "+at).FontSize(11).Shrink(0).Color(m.theme.Ring)
@@ -377,12 +380,9 @@ func (m *model) previewTaskMetadata(c ui.C, task todo.Task, now time.Time) {
 				c.After(func() { m.openDateDialog(task, previewCards, false) })
 			}
 		}
-		dot := m.theme.MutedForeground
-		if task.State == todo.Active {
-			dot = m.theme.Ring
+		if detail := m.taskStateLabel(task); detail != stateLabel(task.State) {
+			ui.Wrap(c.Part("stage"), detail).Grow(1).MinWidth(0).FontSize(11).LineHeight(11.5).Muted()
 		}
-		ui.Row(c.Part("state-dot")).Size(4, 4).Shrink(0).Radius(2).Background(dot)
-		ui.Wrap(c.Part("state"), m.taskStateLabel(task)).Grow(1).MinWidth(0).FontSize(11).LineHeight(11.5).Muted()
 	})
 }
 

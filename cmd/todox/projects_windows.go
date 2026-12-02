@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"todox/internal/desktop"
 	"todox/internal/todo"
 )
 
@@ -97,6 +99,20 @@ func (m *model) reloadProjects() bool {
 
 func (m *model) newProject() {
 	if m.restoring {
+		return
+	}
+	if m.draft != nil || m.quick != nil || m.settingsDraft != nil {
+		m.fail(errors.New("请先保存或关闭当前编辑页面，再新建项目"))
+		return
+	}
+	m.tab = "项目"
+	page := &m.projectPage
+	if page.edit != nil && page.edit.project.ID == 0 {
+		m.repaint()
+		return
+	}
+	if page.edit != nil || page.phase != nil || page.note || page.advance {
+		m.fail(errors.New("请先保存或关闭当前项目编辑页面，再新建项目"))
 		return
 	}
 	m.projectPage.edit = &projectForm{phases: projectTemplates[0].phases}
@@ -426,7 +442,13 @@ func (m *model) projectEditor(c ui.C, form *projectForm) {
 			}
 		}
 		id, err := m.store.SaveProject(form.project, phases, time.Now())
-		if m.report(err, "") && m.reloadProjects() {
+		if !m.report(err, "") {
+			return
+		}
+		if form.project.ID == 0 {
+			m.reactToAction(desktop.BallStarted)
+		}
+		if m.reloadProjects() {
 			m.openProject(id)
 		}
 	})

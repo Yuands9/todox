@@ -391,6 +391,7 @@ func (m *model) saveTask(form *taskForm) {
 		m.fail(err)
 		return
 	}
+	m.reactToAction(taskSaveReaction(form.original, task))
 	quit := m.quitPending
 	m.dismissDraft()
 	m.report(nil, "已保存任务")

@@ -115,6 +115,7 @@ const (
 	LeaveBall
 	DragBall
 	BallContextMenu
+	NewProject
 )
 
 type Ball struct {
@@ -443,7 +444,18 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 		ball.resetPosition()
 		return 0
 	case wmFaceReaction:
-		ball.react(BallReaction(w))
+		reaction := BallReaction(w)
+		switch reaction {
+		case BallStarted, BallStepCompleted, BallCompleted, BallPaused:
+			if ball.visible && !ball.dock.DisableAnimation && ball.dock.AutoHide && ball.placement.Edge != "" {
+				now := time.Now()
+				if until := now.Add(reaction.Duration() + faceFrameTime); ball.hideAt.Before(until) {
+					ball.hideAt = until
+				}
+				ball.updateDockVisibility(now)
+			}
+		}
+		ball.react(reaction)
 		return 0
 	case wmClose:
 		destroyWindow.Call(window)
@@ -694,17 +706,4 @@ func (ball *Ball) paint() error {
 		return fmt.Errorf("绘制浮球：%w", err)
 	}
 	return nil
-}
-
-func coverage(distance float64) uint32 {
-	return uint32(max(0, min(1, distance+.5))*255 + .5)
-}
-
-func blendRGB(base, top, alpha uint32) uint32 {
-	var mixed uint32
-	for _, shift := range [...]uint{0, 8, 16} {
-		from, to := (base>>shift)&255, (top>>shift)&255
-		mixed |= ((from*(255-alpha) + to*alpha + 127) / 255) << shift
-	}
-	return mixed
 }

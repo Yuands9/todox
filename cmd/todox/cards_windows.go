@@ -89,13 +89,32 @@ func (m *model) cardCheck(c ui.C, task todo.Task) {
 	}
 }
 
-func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool) {
-	color := m.theme.MutedForeground
-	if task.State == todo.Active && !task.Archived {
-		color = m.theme.Ring
+var taskBadgeColors = [...]struct{ lightText, lightFill, darkText, darkFill uint32 }{
+	todo.Pending: {0x475569, 0xE8EDF2, 0xD0D8E2, 0x323943},
+	todo.Active:  {0x194F88, 0xDCECFB, 0xA9D1FF, 0x19354F},
+	todo.Done:    {0x185C39, 0xDCF2E4, 0x9DE4B6, 0x203D30},
+	todo.Paused:  {0x774607, 0xFBECCF, 0xF2CD89, 0x483921},
+}
+
+func (m *model) taskStateBadge(c ui.C, state todo.State) {
+	if state < 0 || int(state) >= len(taskBadgeColors) {
+		state = todo.Pending
 	}
-	ui.Text(c.Key("state"), m.taskStateLabel(task)).FontSize(12).Color(color).MinWidth(0).MaxWidth(96).
-		Ellipsis().EllipsisTooltip(true)
+	colors := taskBadgeColors[state]
+	text, fill := colors.darkText, colors.darkFill
+	if m.light {
+		text, fill = colors.lightText, colors.lightFill
+	}
+	ui.Row(c).Shrink(0).Height(17).PadX(6).Center().Radius(8).Background(gfx.RGB24(fill)).Children(func() {
+		ui.Text(c.Part("label"), stateLabel(state)).FontSize(11).LineHeight(14).Color(gfx.RGB24(text))
+	})
+}
+
+func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool) {
+	m.taskStateBadge(c.Key("state"), task.State)
+	if detail := m.taskStateLabel(task); detail != stateLabel(task.State) {
+		ui.Text(c.Key("detail"), detail).FontSize(12).Muted().MinWidth(0).MaxWidth(96).Ellipsis().EllipsisTooltip(true)
+	}
 	if task.State == todo.Done && task.CompletedAt != 0 {
 		at := time.Unix(task.CompletedAt, 0).Local()
 		if m.tab == "记录" && window == workbenchCards {

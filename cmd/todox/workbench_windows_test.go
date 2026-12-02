@@ -46,6 +46,45 @@ func TestTaskPrimaryButtonsAlign(t *testing.T) {
 	}
 }
 
+func TestTaskCardsKeepStatusStageAndArchiveLabels(t *testing.T) {
+	for _, light := range []bool{false, true} {
+		m := &model{light: light, theme: seriesTheme(light), stages: []todo.Stage{{ID: 1, Name: "审稿"}}}
+		tasks := []todo.Task{
+			{ID: 1, State: todo.Pending}, {ID: 2, State: todo.Active, StageID: 1},
+			{ID: 3, State: todo.Done, Archived: true}, {ID: 4, State: todo.Paused},
+		}
+		page := ui.NewPage(ui.PageConfig{Theme: &m.theme, View: func(c ui.C) {
+			ui.Column(c).FillWidth().Children(func() {
+				for _, task := range tasks {
+					m.taskCard(c.KeyInt(int(task.ID)), task, panelCards, false)
+				}
+			})
+		}})
+		session, err := headless.Open(ui.Configure(page, app.Config{Width: panelWidth, Height: 420}), nil, headless.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := map[string]gfx.Color{}
+		for _, l := range session.Snapshot().Labels {
+			labels[l.Value] = l.Color
+		}
+		session.Close()
+		colors := map[gfx.Color]bool{}
+		for _, name := range []string{"未开始", "进行中", "已完成", "已搁置"} {
+			color, found := labels[name]
+			if !found || colors[color] {
+				t.Fatalf("light=%t status %q missing or shares a text color", light, name)
+			}
+			colors[color] = true
+		}
+		for _, name := range []string{"审稿", "已归档"} {
+			if _, found := labels[name]; !found {
+				t.Fatalf("light=%t missing task detail %q", light, name)
+			}
+		}
+	}
+}
+
 func TestLongWorkspaceListRendersAndScrollsVisibleTasks(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprint(compact), func(t *testing.T) {

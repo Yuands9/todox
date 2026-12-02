@@ -12,7 +12,7 @@ import (
 const (
 	ballMenuTitle  = "TodoX 浮球菜单"
 	ballMenuWidth  = 166
-	ballMenuHeight = 184
+	ballMenuHeight = 217
 )
 
 type ballContextMenu struct {
@@ -127,6 +127,7 @@ func (m *model) ballMenuView(c ui.C, anchor desktop.Anchor) {
 	}{
 		{desktop.TogglePanel, panelLabel, panelIcon},
 		{desktop.NewTask, "新建任务", addIcon},
+		{desktop.NewProject, "新建项目…", storageIcon},
 		{desktop.OpenWorkbench, "打开工作台", workbenchIcon},
 		{desktop.ToggleFocus, focusLabel, focusIcon},
 		{desktop.HideBall, "隐藏浮球", eyeOffIcon},

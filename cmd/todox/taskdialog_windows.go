@@ -7,6 +7,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"todox/internal/desktop"
 	"todox/internal/todo"
 )
 
@@ -220,6 +221,10 @@ func (m *model) quickSteps(c ui.C, dialog *taskDialog) {
 				c.After(func() {
 					if m.report(m.store.SetStepDone(dialog.task.ID, step.Position, !step.Done), "") {
 						step.Done = !step.Done
+						m.syncDraftStep(dialog.task.ID, step.Position, step.Done)
+						if step.Done {
+							m.reactToAction(desktop.BallStepCompleted)
+						}
 						m.refreshTask(dialog.task.ID)
 					} else {
 						dialog.problem = m.problem

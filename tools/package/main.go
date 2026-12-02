@@ -3,27 +3,38 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"flag"
 	"fmt"
 	"image"
 	"image/png"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/vivaui/viva/tools/winres"
-	"todox/internal/desktop"
+	"todox/internal/desktop/assets"
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: package <TodoX.exe>")
+	version := flag.String("version", "", "product and file version")
+	name := flag.String("name", "", "product name, defaults to the executable's basename")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: package [-version X.Y.Z] [-name TodoX] <TodoX.exe>")
 		os.Exit(2)
 	}
-	if err := packageExecutable(os.Args[1]); err != nil {
+	path := flag.Arg(0)
+	if *name == "" {
+		*name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+	info := winres.Info{Name: *name, Description: *name, File: *name + ".exe", Version: *version}
+	if err := packageExecutable(path, info); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func packageExecutable(path string) error {
+func packageExecutable(path string, info winres.Info) error {
 	icon, err := encodeIcon()
 	if err != nil {
 		return err
@@ -32,7 +43,7 @@ func packageExecutable(path string) error {
 	if err != nil {
 		return err
 	}
-	exe, err = winres.Patch(exe, icon, winres.Info{Name: "TodoX", Description: "TodoX", File: "TodoX.exe"})
+	exe, err = winres.Patch(exe, icon, info)
 	if err != nil {
 		return err
 	}
@@ -44,7 +55,7 @@ func encodeIcon() ([]byte, error) {
 	icon := []byte{0, 0, 1, 0, byte(len(sizes)), 0}
 	var images bytes.Buffer
 	for _, size := range sizes {
-		artwork := &image.NRGBA{Pix: desktop.Icon(size, false), Stride: size * 4, Rect: image.Rect(0, 0, size, size)}
+		artwork := &image.NRGBA{Pix: assets.Icon(size, false), Stride: size * 4, Rect: image.Rect(0, 0, size, size)}
 		start := images.Len()
 		if err := png.Encode(&images, artwork); err != nil {
 			return nil, err

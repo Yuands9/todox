@@ -1,0 +1,494 @@
+#import "workspace_ui_darwin.h"
+#import <Quartz/Quartz.h>
+
+@class TXEditor;
+@interface TXEditorWindow : NSWindow
+@property(nonatomic,weak) TXEditor *editor;
+@end
+
+@interface TXDropArea : NSView
+@property(nonatomic,weak) TXEditor *editor;
+@end
+
+@interface TXEditor : NSObject <NSWindowDelegate,NSTableViewDataSource,NSTableViewDelegate,NSTextFieldDelegate>
+@property TXEditorWindow *window;
+@property NSDictionary *task;
+@property NSArray *projects;
+@property NSTextField *titleField, *source, *due, *reminder, *scheduleLabel;
+@property NSButton *applySchedule, *keepLiteral, *urgent, *aiButton;
+@property NSPopUpButton *repeat, *project, *phase;
+@property NSScrollView *notes, *input;
+@property NSTabView *tabs;
+@property NSMutableArray<NSMutableDictionary *> *steps;
+@property NSMutableArray<NSDictionary *> *files;
+@property NSTableView *stepTable, *fileTable;
+@property NSURL *tempDirectory, *previewDirectory;
+@property NSDictionary *original;
+@property NSString *literalTitle;
+@property NSDictionary *parsed;
+@property NSPanel *previewWindow;
+@property QLPreviewView *preview;
+@property NSNumber *aiJob;
+@property NSOperation *aiWork;
+@property BOOL saving;
+- (void)addURLs:(NSArray<NSURL *> *)urls;
+- (BOOL)pasteFiles;
+@end
+
+static TXEditor *editor;
+static NSString *const stamp = @"yyyy-MM-dd HH:mm";
+
+@implementation TXEditorWindow
+- (BOOL)performKeyEquivalent:(NSEvent *)e {
+    NSEventModifierFlags flags = e.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if (flags == NSEventModifierFlagCommand && [e.charactersIgnoringModifiers.lowercaseString isEqual:@"v"] && [self.editor pasteFiles]) return YES;
+    return [super performKeyEquivalent:e];
+}
+@end
+@implementation TXDropArea
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
+    return [info.draggingPasteboard canReadObjectForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    NSArray *urls = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}];
+    [self.editor addURLs:urls];
+    return urls.count > 0;
+}
+@end
+
+@implementation TXEditor
+- (NSStackView *)tab:(NSString *)name on:(NSTabView *)tabs {
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:name];
+    item.label = name;
+    item.view = [NSView new];
+    [tabs addTabViewItem:item];
+    NSStackView *body = TXStack(YES,@[]);
+    body.distribution = NSStackViewDistributionGravityAreas;
+    [item.view addSubview:body];
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[[body.topAnchor constraintEqualToAnchor:item.view.topAnchor constant:16],
+        [body.leadingAnchor constraintEqualToAnchor:item.view.leadingAnchor constant:14],
+        [body.trailingAnchor constraintEqualToAnchor:item.view.trailingAnchor constant:-14],
+        [body.bottomAnchor constraintLessThanOrEqualToAnchor:item.view.bottomAnchor constant:-8]]];
+    return body;
+}
+- (void)row:(NSString *)label field:(NSView *)field in:(NSStackView *)body {
+    NSTextField *title = TXLabel(label);
+    [title.widthAnchor constraintEqualToConstant:64].active = YES;
+    NSStackView *row = TXStack(NO,@[title,field]);
+    TXWide(body,row);
+    [field setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
+}
+- (NSTableView *)table:(NSString *)label container:(NSStackView *)body {
+    NSTableView *table = [NSTableView new];
+    table.accessibilityLabel = label;
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:label];
+    [table addTableColumn:column];
+    table.headerView = nil;
+    table.rowHeight = 29;
+    table.delegate = self; table.dataSource = self;
+    NSScrollView *scroll = [NSScrollView new];
+    scroll.documentView = table; scroll.hasVerticalScroller = YES; scroll.borderType = NSBezelBorder;
+    TXWide(body,scroll);
+    [scroll.heightAnchor constraintEqualToConstant:282].active = YES;
+    return table;
+}
+- (instancetype)initWithTask:(NSDictionary *)task {
+    if (!(self = [super init])) return nil;
+    self.task = task;
+    self.projects = TXItems(TXCall(@"projects",@{}));
+    self.steps = [NSMutableArray new];
+    for (NSDictionary *step in TXItems(task[@"Steps"])) [self.steps addObject:[step mutableCopy]];
+    self.files = [TXItems(task[@"Attachments"]) mutableCopy];
+    self.window = [[TXEditorWindow alloc] initWithContentRect:NSMakeRect(0,0,602,508)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
+        backing:NSBackingStoreBuffered defer:NO];
+    self.window.title = [task[@"ID"] longLongValue] ? @"编辑任务" : @"新建任务";
+    self.window.minSize = NSMakeSize(548,510);
+    self.window.delegate = self; self.window.releasedWhenClosed = NO; self.window.editor = self;
+    TXDropArea *drop = [TXDropArea new];
+    self.window.contentView = drop; drop.editor = self;
+    [drop registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+
+    NSStackView *root = TXStack(YES,@[]); TXFill(drop,root,12);
+    self.titleField = TXField(task[@"Title"],@"任务标题，例如 明天上午9点提醒我发送周报");
+    self.titleField.font = [NSFont systemFontOfSize:18 weight:NSFontWeightMedium];
+    self.titleField.delegate = self;
+    TXWide(root,self.titleField);
+    self.scheduleLabel = TXLabel(@"");
+    self.applySchedule = TXButton(@"应用排期",self,@selector(applyDate:));
+    self.keepLiteral = TXButton(@"保留原文",self,@selector(keepTitle:));
+    NSStackView *parseRow = TXStack(NO,@[self.scheduleLabel,self.applySchedule,self.keepLiteral]);
+    [root addArrangedSubview:parseRow];
+
+    NSTabView *tabs = [NSTabView new]; self.tabs = tabs; TXWide(root,tabs);
+    NSStackView *details = [self tab:@"详情" on:tabs];
+    self.notes = TXTextArea(task[@"Notes"],106,@"任务备注");
+    TXWide(details,self.notes);
+    self.source = TXField(task[@"Source"],@"来源（选填）"); [self row:@"来源" field:self.source in:details];
+    self.due = TXField(task[@"Due"],@"YYYY-MM-DD"); NSButton *pickDue = TXButton(@"选择…",self,@selector(pickDate:));
+    [self row:@"交付日期" field:TXStack(NO,@[self.due,pickDue]) in:details];
+    self.reminder = TXField([task[@"ReminderAt"] doubleValue] > 0 ? [TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:[task[@"ReminderAt"] doubleValue]]] : @"", @"YYYY-MM-DD HH:MM");
+    NSButton *pickReminder = TXButton(@"选择…",self,@selector(pickDate:)); pickReminder.tag = 1;
+    [self row:@"提醒时间" field:TXStack(NO,@[self.reminder,pickReminder]) in:details];
+    self.repeat = TXPopup(@[@"不重复",@"每天",@"每周"],nil,NULL);
+    [self.repeat selectItemAtIndex:[task[@"Repeat"] integerValue]];
+    self.urgent = [NSButton checkboxWithTitle:@"加急" target:nil action:NULL];
+    self.urgent.state = [task[@"Urgent"] boolValue];
+    [self row:@"重复" field:TXStack(NO,@[self.repeat,self.urgent]) in:details];
+    self.project = TXPopup(@[],self,@selector(projectChanged:)); TXItem(self.project,@"无项目",@0);
+    for (NSDictionary *p in self.projects) TXItem(self.project,p[@"Name"],p[@"ID"]);
+    TXSelect(self.project,task[@"ProjectID"] ?: @0);
+    self.phase = TXPopup(@[],nil,NULL);
+    [self projectChanged:nil]; TXSelect(self.phase,task[@"ProjectPhaseID"] ?: @0);
+    if ([task[@"ProjectFollowUp"] boolValue]) {
+        self.project.enabled = NO; self.phase.enabled = NO; self.repeat.enabled = NO; self.due.enabled = NO; pickDue.enabled = NO;
+    }
+    [self row:@"项目归属" field:TXStack(NO,@[self.project,self.phase]) in:details];
+
+    NSStackView *steps = [self tab:@"步骤" on:tabs];
+    self.stepTable = [self table:@"任务步骤" container:steps];
+    [steps addArrangedSubview:TXStack(NO,@[TXButton(@"添加步骤",self,@selector(addStep:)),TXButton(@"移除步骤",self,@selector(removeStep:))])];
+    NSStackView *files = [self tab:@"附件" on:tabs];
+    self.fileTable = [self table:@"任务附件" container:files];
+    self.fileTable.target = self; self.fileTable.doubleAction = @selector(previewFile:);
+    [files addArrangedSubview:TXStack(NO,@[TXButton(@"添加文件…",self,@selector(chooseFiles:)),TXButton(@"粘贴",self,@selector(paste:)),TXButton(@"预览",self,@selector(previewFile:)),TXButton(@"另存为…",self,@selector(exportFile:)),TXButton(@"移除",self,@selector(removeFile:))])];
+    NSStackView *ai = [self tab:@"AI 整理" on:tabs];
+    [ai addArrangedSubview:TXLabel(@"将文字或附件中的第一张图片发送到已配置的模型服务。")];
+    self.input = TXTextArea(@"",110,@"待整理内容"); TXWide(ai,self.input);
+    [ai addArrangedSubview:TXLabel(@"留空时使用当前标题和备注。整理结果可以在保存前修改。")];
+    self.aiButton = TXButton(@"发送并整理",self,@selector(organize:)); [ai addArrangedSubview:self.aiButton];
+
+    NSButton *save = TXButton(@"保存任务",self,@selector(save:)); save.keyEquivalent = @"s"; save.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    [root addArrangedSubview:TXStack(NO,@[save,TXButton(@"关闭",self,@selector(close:))])];
+    [self updateParse]; self.original = [self values];
+    [self.window center]; [self.window makeFirstResponder:self.titleField];
+    return self;
+}
+- (void)pickDate:(NSButton *)sender {
+    BOOL reminder = sender.tag != 0;
+    NSTextField *field = reminder ? self.reminder : self.due;
+    NSDateFormatter *format = TXFormatter(reminder ? stamp : @"yyyy-MM-dd");
+    NSDate *date = TXPickDate(reminder ? @"提醒时间" : @"交付日期",[format dateFromString:field.stringValue],reminder);
+    if (date) { field.stringValue = [format stringFromDate:date]; [self updateParse]; }
+}
+- (void)projectChanged:(id)sender {
+    [self.phase removeAllItems]; TXItem(self.phase,@"整个项目",@0);
+    for (NSDictionary *project in self.projects) {
+        if (![project[@"ID"] isEqual:self.project.selectedItem.representedObject]) continue;
+        NSNumber *current = nil;
+        for (NSDictionary *p in TXItems(project[@"Phases"])) {
+            TXItem(self.phase,p[@"Name"],p[@"ID"]);
+            if (!current && ![p[@"CompletedAt"] longLongValue]) current = p[@"ID"];
+        }
+        if (sender && current) TXSelect(self.phase,current);
+    }
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    if (note.object == self.titleField) [self updateParse];
+}
+- (void)updateParse {
+    self.parsed = nil;
+    NSString *title = self.titleField.stringValue;
+    if (![self.task[@"ID"] longLongValue] && ![self.task[@"ProjectFollowUp"] boolValue] && title.length && ![title isEqual:self.literalTitle]) {
+        NSDictionary *entry = TXCall(@"parse",@{@"text":title});
+        NSMutableArray *parts = [NSMutableArray new];
+        if (TXString(entry[@"Due"]).length && !self.due.stringValue.length) [parts addObject:[@"交付 " stringByAppendingString:entry[@"Due"]]];
+        if ([entry[@"ReminderAt"] doubleValue] && !self.reminder.stringValue.length) {
+            [parts addObject:[TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:[entry[@"ReminderAt"] doubleValue]]]];
+        }
+        if (parts.count) {
+            self.parsed = entry;
+            self.scheduleLabel.stringValue = [parts componentsJoinedByString:@" · "];
+        }
+    }
+    self.scheduleLabel.superview.hidden = !self.parsed;
+}
+- (void)applyDate:(id)sender {
+    if (!self.parsed) return;
+    self.titleField.stringValue = self.parsed[@"Title"];
+    if (!self.due.stringValue.length) self.due.stringValue = TXString(self.parsed[@"Due"]);
+    if (!self.reminder.stringValue.length && [self.parsed[@"ReminderAt"] doubleValue])
+        self.reminder.stringValue = [TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:[self.parsed[@"ReminderAt"] doubleValue]]];
+    [self updateParse];
+}
+- (void)keepTitle:(id)sender { self.literalTitle = self.titleField.stringValue; [self updateParse]; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return table == self.stepTable ? self.steps.count : self.files.count; }
+- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    if (table == self.stepTable) {
+        NSDictionary *step = self.steps[row];
+        NSButton *done = [NSButton checkboxWithTitle:@"" target:self action:@selector(stepDone:)];
+        done.state = [step[@"Done"] boolValue]; done.accessibilityLabel = @"完成步骤";
+        NSTextField *title = TXField(step[@"Title"],@"步骤内容"); title.delegate = self;
+        title.target = self; title.action = @selector(stepEdited:);
+        title.identifier = @"stepTitle";
+        return TXStack(NO,@[done,title]);
+    }
+    NSDictionary *f = self.files[row];
+    return TXLabel([NSString stringWithFormat:@"%@    %@", f[@"Name"],[NSByteCountFormatter stringFromByteCount:[f[@"Size"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]]);
+}
+- (void)stepDone:(NSButton *)button {
+    NSInteger row = [self.stepTable rowForView:button];
+    if (row >= 0) self.steps[row][@"Done"] = TXBool(button.state == NSControlStateValueOn);
+}
+- (void)stepEdited:(NSTextField *)field {
+    NSInteger row = [self.stepTable rowForView:field];
+    if (row >= 0) self.steps[row][@"Title"] = field.stringValue;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    NSTextField *field = note.object;
+    if ([field.identifier isEqual:@"stepTitle"]) [self stepEdited:field];
+}
+- (void)addStep:(id)sender {
+    [self.window makeFirstResponder:nil];
+    [self.steps addObject:[@{@"Title":@"",@"Done":@NO,@"Position":@(-1)} mutableCopy]]; [self.stepTable reloadData];
+    NSInteger row = self.steps.count-1; [self.stepTable scrollRowToVisible:row];
+    [self.stepTable selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+    NSStackView *stack = [self.stepTable viewAtColumn:0 row:row makeIfNecessary:YES];
+    [self.window makeFirstResponder:stack.arrangedSubviews.lastObject];
+}
+- (void)removeStep:(id)sender {
+    NSInteger row = self.stepTable.selectedRow;
+    if (row >= 0) { [self.window makeFirstResponder:nil]; [self.steps removeObjectAtIndex:row]; [self.stepTable reloadData]; }
+}
+- (void)chooseFiles:(id)sender {
+    NSOpenPanel *panel = [NSOpenPanel openPanel]; panel.allowsMultipleSelection = YES;
+    if ([panel runModal] == NSModalResponseOK) [self addURLs:panel.URLs];
+}
+- (void)addURLs:(NSArray<NSURL *> *)urls {
+    long long total = 0; for (NSDictionary *f in self.files) total += [f[@"Size"] longLongValue];
+    NSMutableArray *added = [NSMutableArray new];
+    for (NSURL *url in urls) {
+        NSNumber *regular, *size;
+        if (![url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] || !regular.boolValue ||
+            ![url getResourceValue:&size forKey:NSURLFileSizeKey error:nil]) { TXWarn(@"请选择可读取的文件"); return; }
+        if (size.longLongValue > (25LL<<20) || total + size.longLongValue > (100LL<<20)) { TXWarn(@"单个附件最多 25 MB，每项任务合计最多 100 MB"); return; }
+        total += size.longLongValue;
+        [added addObject:@{@"Name":url.lastPathComponent,@"Size":size,@"path":url.path}];
+    }
+    [self.files addObjectsFromArray:added]; [self.fileTable reloadData];
+}
+- (NSURL *)temporaryURL:(NSString *)name {
+    NSError *error;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (!self.tempDirectory) {
+        NSString *path = TXCall(@"draftDirectory",@{});
+        if (!path.length) return nil;
+        NSURL *dir = [NSURL fileURLWithPath:path isDirectory:YES];
+        if (![fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:&error]) { TXWarn(error.localizedDescription); return nil; }
+        self.tempDirectory = dir;
+    }
+    NSURL *dir = [self.tempDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    if (![fm createDirectoryAtURL:dir withIntermediateDirectories:NO attributes:nil error:&error]) { TXWarn(error.localizedDescription); return nil; }
+    NSString *safe = name.lastPathComponent;
+    if (!safe.length || [safe isEqual:@".."] || [safe isEqual:@"."] || [safe isEqual:@"/"]) safe = @"附件";
+    return [dir URLByAppendingPathComponent:safe];
+}
+- (BOOL)pasteFiles {
+    NSPasteboard *pb = NSPasteboard.generalPasteboard;
+    NSArray *urls = [pb readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}];
+    if (urls.count) { [self addURLs:urls]; return YES; }
+    NSString *type = [pb availableTypeFromArray:@[NSPasteboardTypePNG,NSPasteboardTypeTIFF]];
+    if (!type) return NO;
+    NSData *bytes = [pb dataForType:type];
+    if (!bytes.length || bytes.length > (25<<20)) { TXWarn(@"截图为空或超过 25 MB"); return YES; }
+    NSURL *url = [self temporaryURL:([type isEqual:NSPasteboardTypePNG] ? @"截图.png" : @"截图.tiff")];
+    NSError *err;
+    if (url && [bytes writeToURL:url options:NSDataWritingAtomic error:&err]) {
+        NSUInteger old = self.files.count; [self addURLs:@[url]];
+        if (old == self.files.count) [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:nil];
+    } else if (err) TXWarn(err.localizedDescription);
+    return YES;
+}
+- (void)paste:(id)sender { if (![self pasteFiles]) TXWarn(@"剪贴板中没有图片或文件"); }
+- (void)removeFile:(id)sender {
+    NSInteger idx = self.fileTable.selectedRow;
+    if (idx < 0) return;
+    NSString *path = self.files[idx][@"path"];
+    // Screenshot files belong to this draft. User-selected source files are never removed.
+    if (self.tempDirectory && [path.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent isEqual:self.tempDirectory.path])
+        [NSFileManager.defaultManager removeItemAtPath:path.stringByDeletingLastPathComponent error:nil];
+    [self.files removeObjectAtIndex:idx]; [self.fileTable reloadData];
+}
+- (BOOL)writeFile:(NSDictionary *)f to:(NSURL *)url {
+    NSDictionary *args = f[@"path"]
+        ? @{@"sourcePath":f[@"path"],@"path":url.path}
+        : @{@"id":self.task[@"ID"],@"attachmentID":f[@"ID"],@"path":url.path};
+    return TXCall(@"exportAttachment",args) != nil;
+}
+- (void)exportFile:(id)sender {
+    if (self.fileTable.selectedRow < 0) return;
+    NSDictionary *f = self.files[self.fileTable.selectedRow];
+    NSSavePanel *save = [NSSavePanel savePanel]; save.nameFieldStringValue = [f[@"Name"] lastPathComponent];
+    if ([save runModal] == NSModalResponseOK) [self writeFile:f to:save.URL];
+}
+- (void)previewFile:(id)sender {
+    if (self.fileTable.selectedRow < 0) return;
+    NSDictionary *f = self.files[self.fileTable.selectedRow];
+    self.preview.previewItem = nil; [self.preview close]; self.preview = nil;
+    if (self.previewDirectory) [NSFileManager.defaultManager removeItemAtURL:self.previewDirectory error:nil];
+    self.previewDirectory = nil;
+    NSURL *url;
+    if (f[@"path"]) url = [NSURL fileURLWithPath:f[@"path"]];
+    else {
+        url = [self temporaryURL:f[@"Name"]];
+        if (!url) return;
+        self.previewDirectory = url.URLByDeletingLastPathComponent;
+        if (![self writeFile:f to:url]) return;
+    }
+    if (!self.previewWindow) {
+        self.previewWindow = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,640,500) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+        self.previewWindow.releasedWhenClosed = NO; [self.previewWindow center];
+        self.previewWindow.delegate = self;
+    }
+    self.preview = [[QLPreviewView alloc] initWithFrame:self.previewWindow.contentView.bounds style:QLPreviewViewStyleNormal];
+    self.preview.autostarts = YES; self.preview.previewItem = url;
+    self.previewWindow.contentView = self.preview;
+    self.previewWindow.title = f[@"Name"]; [self.previewWindow makeKeyAndOrderFront:nil];
+}
+- (void)organize:(id)sender {
+    if (self.aiJob) return;
+    NSString *text = ((NSTextView *)self.input.documentView).string;
+    NSMutableDictionary *args = [NSMutableDictionary new];
+    if (!text.length) {
+        text = [NSString stringWithFormat:@"%@\n%@",self.titleField.stringValue,((NSTextView *)self.notes.documentView).string];
+        for (NSDictionary *f in self.files) {
+            if (![@[@"jpg",@"jpeg",@"png",@"gif",@"bmp",@"webp",@"tif",@"tiff",@"heic"] containsObject:[f[@"Name"] pathExtension].lowercaseString]) continue;
+            if (f[@"path"]) args[@"path"] = f[@"path"];
+            else { args[@"id"] = self.task[@"ID"]; args[@"attachmentID"] = f[@"ID"]; }
+            break;
+        }
+    }
+    args[@"text"] = [text copy];
+    self.aiJob = TXCall(@"beginOrganize",@{});
+    if (!self.aiJob) return;
+    args[@"jobID"] = self.aiJob;
+    self.aiButton.enabled = NO; self.aiButton.title = @"正在整理…";
+    __weak TXEditor *weak = self;
+    // Vision can finish its current image after cancellation. Keep image
+    // decoding serial even when an editor is closed and immediately reopened.
+    static NSOperationQueue *queue;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{ queue = [NSOperationQueue new]; queue.maxConcurrentOperationCount = 1; });
+    self.aiWork = [NSBlockOperation blockOperationWithBlock:^{
+        NSDictionary *draft = TXCall(@"organize",args);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            TXEditor *active = weak;
+            if (!active || active != editor) return;
+            TXCall(@"cancelOrganize",@{@"jobID":active.aiJob}); active.aiJob = nil; active.aiWork = nil;
+            active.aiButton.enabled = YES; active.aiButton.title = @"发送并整理";
+            if (!draft) return;
+            if (!active.titleField.stringValue.length) active.titleField.stringValue = TXString(draft[@"Title"]);
+            NSTextView *notes = (NSTextView *)active.notes.documentView;
+            if (!notes.string.length) notes.string = TXString(draft[@"Notes"]);
+            if (!active.source.stringValue.length) active.source.stringValue = TXString(draft[@"Source"]);
+            if (!active.due.stringValue.length) active.due.stringValue = TXString(draft[@"Due"]);
+            if (!active.steps.count) {
+                for (NSDictionary *step in TXItems(draft[@"Steps"])) {
+                    NSMutableDictionary *newStep=[step mutableCopy]; newStep[@"Position"]=@(-1);
+                    [active.steps addObject:newStep];
+                }
+                [active.stepTable reloadData];
+            }
+            [active updateParse]; TXWarn(@"已整理，可修改草稿后保存。");
+        });
+    }];
+    [queue addOperation:self.aiWork];
+}
+- (NSDictionary *)values {
+    return @{@"Title":self.titleField.stringValue,@"Notes":[((NSTextView *)self.notes.documentView).string copy],
+        @"Source":self.source.stringValue,@"Due":self.due.stringValue,@"reminder":self.reminder.stringValue,
+        @"Repeat":@(self.repeat.indexOfSelectedItem),@"Urgent":TXBool(self.urgent.state==NSControlStateValueOn),
+        @"ProjectID":self.project.selectedItem.representedObject ?: @0,@"ProjectPhaseID":self.phase.selectedItem.representedObject ?: @0,
+        @"Steps":[[NSArray alloc] initWithArray:self.steps copyItems:YES],@"files":[self.files copy]};
+}
+- (void)save:(id)sender {
+    [self.window makeFirstResponder:nil];
+    [self updateParse]; if (self.parsed) [self applyDate:nil];
+    NSMutableDictionary *task = [self.task mutableCopy];
+    [task addEntriesFromDictionary:[self values]]; [task removeObjectsForKeys:@[@"reminder",@"files"]];
+    NSString *r = self.reminder.stringValue;
+    NSDateFormatter *formatter = TXFormatter(stamp);
+    NSDate *at = r.length ? [formatter dateFromString:r] : nil;
+    if (r.length && (!at || ![[formatter stringFromDate:at] isEqual:r])) { TXWarn(@"提醒时间格式应为 YYYY-MM-DD HH:MM"); return; }
+    task[@"ReminderAt"] = @((long long)at.timeIntervalSince1970);
+    NSMutableArray *kept = [NSMutableArray new], *paths = [NSMutableArray new];
+    for (NSDictionary *f in self.files) {
+        if (f[@"path"]) [paths addObject:f[@"path"]]; else [kept addObject:f];
+    }
+    task[@"Attachments"] = kept;
+    if ([task[@"ID"] longLongValue]) {
+        // List actions can update the same task while this editor is open.
+        NSDictionary *latest = TXCall(@"task",@{@"id":task[@"ID"]});
+        if (!latest) return;
+        for (NSString *key in @[@"Urgent",@"Due"]) {
+            if (latest[key] && [task[key] isEqual:self.original[key]]) task[key] = latest[key];
+        }
+        if ([r isEqual:self.original[@"reminder"]]) task[@"ReminderAt"] = latest[@"ReminderAt"] ?: @0;
+        NSMutableDictionary *statuses = [NSMutableDictionary new];
+        for (NSDictionary *step in TXItems(latest[@"Steps"])) if (step[@"Position"]) statuses[step[@"Position"]] = step[@"Done"];
+        NSMutableDictionary *originalDone = [NSMutableDictionary new];
+        for (NSDictionary *step in TXItems(self.task[@"Steps"])) if (step[@"Position"]) originalDone[step[@"Position"]] = step[@"Done"];
+        NSMutableArray *merged = [NSMutableArray new];
+        for (NSDictionary *step in self.steps) {
+            NSNumber *position = step[@"Position"];
+            if (position && statuses[position] && [step[@"Done"] isEqual:originalDone[position]]) {
+                NSMutableDictionary *updated = [step mutableCopy]; updated[@"Done"] = statuses[position]; [merged addObject:updated];
+            } else [merged addObject:step];
+        }
+        task[@"Steps"] = merged;
+    }
+    if (TXCall(@"saveTask",@{@"task":task,@"paths":paths})) {
+        self.saving = YES; [self.window close];
+    }
+}
+- (void)close:(id)sender { [self.window performClose:nil]; }
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    if (window != self.window || self.saving) return YES;
+    [window makeFirstResponder:nil];
+    if ([[self values] isEqual:self.original] && !((NSTextView *)self.input.documentView).string.length && !self.aiJob) return YES;
+    NSAlert *ask = [NSAlert new]; ask.messageText = @"放弃未保存的任务修改？";
+    [ask addButtonWithTitle:@"继续编辑"]; [ask addButtonWithTitle:@"放弃修改"];
+    return [ask runModal] == NSAlertSecondButtonReturn;
+}
+- (void)windowWillClose:(NSNotification *)n {
+    if (n.object == self.previewWindow) {
+        self.preview.previewItem = nil; [self.preview close]; self.preview = nil; self.previewWindow = nil;
+        if (self.previewDirectory) [NSFileManager.defaultManager removeItemAtURL:self.previewDirectory error:nil];
+        self.previewDirectory = nil; return;
+    }
+    if (self.aiJob) {
+        [self.aiWork cancel]; self.aiWork = nil;
+        TXCall(@"cancelOrganize",@{@"jobID":self.aiJob}); self.aiJob = nil;
+    }
+    [self.previewWindow close];
+    if (self.tempDirectory) [NSFileManager.defaultManager removeItemAtURL:self.tempDirectory error:nil];
+    editor = nil;
+}
+@end
+
+void TXEditTask(NSDictionary *draft) {
+    if (TXRestoreInProgress()) { TXWarn(@"正在恢复备份，请在完成后打开任务。"); return; }
+    NSString *section = draft[@"section"];
+    if (editor) {
+        BOOL same = [draft[@"ID"] longLongValue] && [editor.task[@"ID"] isEqual:draft[@"ID"]];
+        if (!same && ![editor windowShouldClose:editor.window]) { [editor.window makeKeyAndOrderFront:nil]; return; }
+        if (!same) [editor.window close];
+    }
+    if (!editor) {
+        if ([draft[@"ID"] longLongValue]) {
+            draft = TXCall(@"task",@{@"id":draft[@"ID"]});
+            if (!draft) return;
+        }
+        editor = [[TXEditor alloc] initWithTask:draft ?: @{}];
+    }
+    if (section && [editor.tabs indexOfTabViewItemWithIdentifier:section] != NSNotFound) [editor.tabs selectTabViewItemWithIdentifier:section];
+    [NSApp activateIgnoringOtherApps:YES]; [editor.window makeKeyAndOrderFront:nil];
+}
+
+BOOL TXCloseTaskEditor(void) {
+    if (!editor) return YES;
+    if (![editor windowShouldClose:editor.window]) return NO;
+    [editor.window close];
+    return YES;
+}

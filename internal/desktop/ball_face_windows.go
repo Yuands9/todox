@@ -6,13 +6,11 @@ import (
 )
 
 const (
-	ballFaceTimer      = 2
-	faceFrameTime      = 24 * time.Millisecond
-	blinkDuration      = 190 * time.Millisecond
-	blinkPause         = 4700 * time.Millisecond
-	glancePause        = 7300 * time.Millisecond
-	ballCompletionTime = 850 * time.Millisecond
-	ballHoverGrowth    = .082
+	ballFaceTimer = 2
+	faceFrameTime = 24 * time.Millisecond
+	blinkDuration = 190 * time.Millisecond
+	blinkPause    = 4700 * time.Millisecond
+	glancePause   = 7300 * time.Millisecond
 )
 
 const BallScaleDuration = 230 * time.Millisecond
@@ -42,34 +40,6 @@ func (motion *BallScaleMotion) Value(now time.Time) float64 {
 		return motion.to
 	}
 	return motion.from + (motion.to-motion.from)*smoothstep(float64(elapsed)/float64(duration))
-}
-
-type BallReaction uint8
-
-const (
-	BallProgress BallReaction = iota + 1
-	BallCompleted
-	BallReminder
-	ballLanded
-)
-
-type ballPose uint8
-
-const (
-	eyesRelaxed ballPose = iota
-	eyesAlert
-	eyesFocused
-	eyesPressed
-	eyesDragging
-	eyesSurprised
-	eyesHappy
-)
-
-type ballFace struct {
-	pose                         ballPose
-	lookX, lookY                 float64
-	blink, up, openness, sparkle float64
-	growth                       float64
 }
 
 type ballAnimation struct {
@@ -131,28 +101,12 @@ func (ball *Ball) animate(now time.Time) {
 		face.pose = eyesFocused
 	}
 	if animation.reaction != 0 {
-		duration := 400 * time.Millisecond
-		switch animation.reaction {
-		case BallCompleted:
-			duration = ballCompletionTime
-		case BallReminder:
-			duration = 650 * time.Millisecond
-		case ballLanded:
-			duration = 300 * time.Millisecond
-		}
-		phase := float64(now.Sub(animation.reactionAt)) / float64(duration)
-		if phase >= 1 {
+		duration := animation.reaction.Duration()
+		elapsed := now.Sub(animation.reactionAt)
+		if elapsed >= duration {
 			animation.reaction = 0
 		} else {
-			wave := math.Sin(phase * math.Pi)
-			switch animation.reaction {
-			case BallCompleted:
-				face.celebrate(phase)
-			case ballLanded:
-				face.pose, face.up = eyesPressed, -.09*math.Sin(phase*2*math.Pi)
-			default:
-				face.pose, face.up = eyesSurprised, .07*wave
-			}
+			face.applyReaction(animation.reaction, float64(elapsed)/float64(duration))
 		}
 	}
 	switch {
@@ -210,11 +164,6 @@ func (ball *Ball) animate(now time.Time) {
 	}
 }
 
-func (face *ballFace) celebrate(phase float64) {
-	face.pose, face.up = eyesHappy, .12*math.Sin(math.Pi*phase)
-	face.sparkle = quantizeFace(math.Sin(math.Pi * math.Pow(phase, .72)))
-}
-
 func (ball *Ball) setFaceTimer(period time.Duration) {
 	milliseconds := uintptr(period / time.Millisecond)
 	if ball.animation.timerMilliseconds == milliseconds {
@@ -247,8 +196,4 @@ func easeExpression(current, target, speed float64) float64 {
 		return target
 	}
 	return current + speed*(target-current)
-}
-
-func quantizeFace(value float64) float64 {
-	return math.Round(value*64) / 64
 }

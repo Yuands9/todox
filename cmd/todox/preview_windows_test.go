@@ -107,7 +107,8 @@ func TestDesktopBallPreview(t *testing.T) {
 		captureButtons(menuView, previewMenuWidth, previewMenuHeight, buttons)
 		menu.confirmDelete = true
 		captureButtons(menuView, previewMenuWidth, previewMenuHeight, buttons)
-		for _, label := range []string{"开始任务", "更多任务操作", "加急", "完成", "搁置", "删除", "取消", "确认删除", "查看步骤"} {
+		captureButtons(func(c ui.C) { m.ballMenuView(c, desktop.Anchor{}) }, ballMenuWidth, ballMenuHeight, buttons)
+		for _, label := range []string{"开始任务", "更多任务操作", "加急", "完成", "搁置", "删除", "取消", "确认删除", "查看步骤", "开始专注", "新建项目…"} {
 			if buttons[label].Width == 0 {
 				return fmt.Errorf("悬浮界面没有按钮 %s", label)
 			}
@@ -154,6 +155,9 @@ func TestDesktopBallPreview(t *testing.T) {
 	case err := <-result:
 		if err != nil {
 			t.Fatal(err)
+		}
+		if m.tab != "项目" || m.projectPage.edit == nil || m.projectPage.edit.project.ID != 0 {
+			t.Fatal("浮球的新建项目未打开新项目表单")
 		}
 	default:
 		t.Fatal("应用在预览测试完成前退出")
@@ -650,7 +654,7 @@ func exerciseDesktopPreview(store *todo.Store, tasks []int64, firstStage, nextSt
 				return fmt.Errorf("未能点到菜单外部的快捷面板")
 			}
 		case "开始专注":
-			if !click(contextMenu, gfx.Rect{X: 48, Y: 111, Width: 20, Height: 20}) {
+			if !click(contextMenu, buttons["开始专注"]) {
 				return fmt.Errorf("无法点击右键菜单中的专注")
 			}
 		case "点击浮球":
@@ -750,6 +754,20 @@ func exerciseDesktopPreview(store *todo.Store, tasks []int64, firstStage, nextSt
 	keyboard.Call(0x1b, 0, 2, 0)
 	if !waitPreviewTest(func() bool { return find(ballMenuTitle) == 0 && !ballIsExpanded() }) {
 		return fmt.Errorf("Esc 关闭右下角菜单后，浮球未恢复贴边收起")
+	}
+	move(ball.Right-max(2, int32(3*scale)), ballCenter.Y)
+	if !waitPreviewTest(ballIsExpanded) {
+		return fmt.Errorf("浮球无法展开以新建项目")
+	}
+	contextMenu, err = openBallMenu(true)
+	if err != nil {
+		return err
+	}
+	if !click(contextMenu, buttons["新建项目…"]) || !waitPreviewTest(func() bool { return find(workspaceTitle(false)) != 0 && find(ballMenuTitle) == 0 }) {
+		return fmt.Errorf("点击浮球的新建项目后未打开工作台")
+	}
+	if projects, err := store.Projects(); err != nil || len(projects) != 0 {
+		return fmt.Errorf("打开新建项目表单时项目列表变化: %v, %v", projects, err)
 	}
 	return nil
 }
