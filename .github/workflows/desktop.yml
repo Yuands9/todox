@@ -31,34 +31,43 @@ jobs:
         run: |
           ./scripts/build.ps1
           ./scripts/build.ps1 -Preview
-      - name: Start the native Windows package
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Prepare Developer ID and notarization credentials
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/heads/release/')
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
-          $architecture = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
-          if ((go env GOHOSTARCH) -ne $architecture) { throw 'Runner is not using native Go' }
-          $name = if ($architecture -eq 'arm64') { 'TodoX-arm64.exe' } else { 'TodoX.exe' }
-          $data = Join-Path $env:RUNNER_TEMP 'todox-startup'
-          $db = Join-Path $data 'todox.db'
-          $process = Start-Process -FilePath (Join-Path $PWD "dist/$name") -ArgumentList ('-data-dir "{0}"' -f $data) -PassThru
-          try {
-              $deadline = (Get-Date).AddSeconds(30)
-              do {
-                  $process.Refresh()
-                  if ($process.HasExited) { throw "TodoX exited at startup ($($process.ExitCode))" }
-                  if ($process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $db)) { break }
-                  Start-Sleep -Milliseconds 300
-              } while ((Get-Date) -lt $deadline)
-              if ($process.MainWindowHandle -eq 0 -or !(Test-Path -LiteralPath $db)) {
-                  throw 'TodoX did not open a native window and create its database'
-              }
-              $header = Get-Content -LiteralPath $db -AsByteStream -TotalCount 16
-              if ([Text.Encoding]::ASCII.GetString([byte[]]$header).TrimEnd([char]0) -ne 'SQLite format 3') {
-                  throw 'TodoX did not create a valid SQLite database'
-              }
-          } finally {
-              if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
-          }
+          set -euo pipefail
+          if [[ -z "$APPLE_CERTIFICATE_P12_BASE64" || -z "$APPLE_CERTIFICATE_PASSWORD" || -z "$APPLE_NOTARY_API_KEY_BASE64" || -z "$APPLE_NOTARY_KEY_ID" || -z "$APPLE_NOTARY_ISSUER_ID" ]]; then
+            echo 'Developer ID or notarization credentials are missing. Native startup can be tested, but this package cannot pass the distribution check.'
+            exit 0
+          fi
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/todox-signing.XXXXXX")
+          trap 'rm -f "$signing_dir/certificate.p12" "$signing_dir/AuthKey.p8"' EXIT
+          keychain="$signing_dir/distribution.keychain-db"
+          password=$(openssl rand -hex 24)
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$signing_dir/certificate.p12"
+          printf '%s' "$APPLE_NOTARY_API_KEY_BASE64" | base64 -D > "$signing_dir/AuthKey.p8"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 1800 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$signing_dir/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application:/ && !found { print $2; found=1 }')
+          [[ -n "$identity" ]] || { echo 'The certificate must include a valid Developer ID Application identity'; exit 1; }
+          xcrun notarytool store-credentials TodoX-Notary --keychain "$keychain" --key "$signing_dir/AuthKey.p8" \
+            --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID"
+          {
+            echo "TODOX_MAC_SIGN_IDENTITY=$identity"
+            echo 'TODOX_MAC_NOTARY_PROFILE=TodoX-Notary'
+            echo "TODOX_MAC_SIGN_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
       - if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -78,3 +87,87 @@ jobs:
           name: TodoX-${{ matrix.os }}
           if-no-files-found: error
           path: dist/TodoX-macos-*.zip
+      - name: Download the exact packages for verification
+        if: startsWith(github.ref, 'refs/heads/release/')
+        uses: actions/download-artifact@v7
+        with:
+          name: TodoX-${{ matrix.os }}
+          path: downloaded-packages
+      - name: Start the native Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $architecture = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
+          if ((go env GOHOSTARCH) -ne $architecture) { throw 'Runner is not using native Go' }
+          $name = if ($architecture -eq 'arm64') { 'TodoX-arm64.exe' } else { 'TodoX.exe' }
+          $zipArchitecture = if ($architecture -eq 'arm64') { 'arm64' } else { 'x64' }
+          $packageDirectory = if ($env:GITHUB_REF.StartsWith('refs/heads/release/')) { 'downloaded-packages' } else { 'dist' }
+          $extract = Join-Path $env:RUNNER_TEMP 'todox-extracted'
+          Expand-Archive -LiteralPath (Join-Path $packageDirectory "TodoX-windows-$zipArchitecture.zip") -DestinationPath $extract
+          $exe = Join-Path $extract $name
+          $standalone = Join-Path $packageDirectory $name
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $standalone).Hash) {
+              throw 'The EXE does not match the one inside the release ZIP'
+          }
+          $data = Join-Path $env:RUNNER_TEMP 'todox-startup'
+          $db = Join-Path $data 'todox.db'
+          $process = Start-Process -FilePath $exe -ArgumentList ('-data-dir "{0}"' -f $data) -PassThru
+          try {
+              $deadline = (Get-Date).AddSeconds(30)
+              do {
+                  $process.Refresh()
+                  if ($process.HasExited) { throw "TodoX exited at startup ($($process.ExitCode))" }
+                  if ($process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $db)) { break }
+                  Start-Sleep -Milliseconds 300
+              } while ((Get-Date) -lt $deadline)
+              if ($process.MainWindowHandle -eq 0 -or !(Test-Path -LiteralPath $db)) {
+                  throw 'TodoX did not open a native window and create its database'
+              }
+              $header = Get-Content -LiteralPath $db -AsByteStream -TotalCount 16
+              if ([Text.Encoding]::ASCII.GetString([byte[]]$header).TrimEnd([char]0) -ne 'SQLite format 3') {
+                  throw 'TodoX did not create a valid SQLite database'
+              }
+          } finally {
+              if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+          }
+      - name: Start TodoX from the macOS release archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch=$(go env GOARCH)
+          native_arch=arm64
+          if [[ "$arch" == amd64 ]]; then native_arch=x86_64; fi
+          smoke_dir=$(mktemp -d "$RUNNER_TEMP/todox-startup.XXXXXX")
+          package_dir=dist
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then package_dir=downloaded-packages; fi
+          ditto -x -k "$package_dir/TodoX-macos-$arch.zip" "$smoke_dir"
+          bundle="$smoke_dir/TodoX.app"
+          binary="$bundle/Contents/MacOS/TodoX"
+          codesign --verify --strict "$bundle"
+          lipo -verify_arch "$native_arch" "$binary"
+          echo "TODOX_TESTED_MAC_BUNDLE=$bundle" >> "$GITHUB_ENV"
+          data_dir="$smoke_dir/data"
+          "$binary" -data-dir "$data_dir" >"$smoke_dir/startup.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+            if [[ -s "$data_dir/todox.db" ]] && [[ $(head -c 15 "$data_dir/todox.db") == 'SQLite format 3' ]]; then
+              sleep 2
+              if kill -0 "$app_pid" 2>/dev/null; then exit 0; fi
+              break
+            fi
+            sleep 1
+          done
+          cat "$smoke_dir/startup.log"
+          echo 'TodoX did not start from its release archive and initialize its database' >&2
+          exit 1
+      - name: Verify the downloaded Mac application passes Gatekeeper
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/heads/release/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun stapler validate "$TODOX_TESTED_MAC_BUNDLE"
+          xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");TodoX Release CI;" "$TODOX_TESTED_MAC_BUNDLE"
+          syspolicy_check distribution "$TODOX_TESTED_MAC_BUNDLE"

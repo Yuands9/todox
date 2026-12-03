@@ -13,6 +13,73 @@ import (
 	"todox/internal/todo"
 )
 
+func TestWorkspaceInboxTodaySuggestionsAndSubtaskScheduling(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	parent, err := store.Save(todo.Task{Title: "准备发布"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delayed, err := store.Save(todo.Task{Title: "昨天未完成"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PlanToday(delayed, true, now.AddDate(0, 0, -1)); err != nil {
+		t.Fatal(err)
+	}
+	m := &model{store: store, settings: todo.DefaultSettings(), theme: seriesTheme(false), tab: "列表", filter: "全部", calendarDay: now, calendarMonth: now}
+	m.reload()
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 1180, Height: 900}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("收件箱 1 项")
+	if m.filter != "收件箱" || !session.HasText("准备发布") || session.HasText("昨天未完成") {
+		t.Fatal("inbox did not show only the unplanned root task")
+	}
+	click("今日 0 项")
+	click("button:今日建议")
+	click("button:加入今天")
+	if task, err := store.Task(delayed); err != nil || !task.IsToday(now) {
+		t.Fatalf("suggestion was not added to today: %+v, %v", task, err)
+	}
+	click("收件箱 1 项")
+	click("准备发布")
+	click("button:子任务")
+	click("button:添加子任务")
+	if m.draft == nil || m.draft.task.ParentID != parent {
+		t.Fatal("the subtask did not inherit the parent")
+	}
+	click("标题")
+	if err := session.Type("校对发布说明"); err != nil {
+		t.Fatal(err)
+	}
+	click("button:排期")
+	click("button:安排时段…")
+	click("button:保存任务")
+	children, err := store.Subtasks(parent)
+	if err != nil || len(children) != 1 || children[0].Title != "校对发布说明" || children[0].DurationMinutes != 30 || !children[0].IsToday(now) {
+		t.Fatalf("saved child: %+v, %v", children, err)
+	}
+	click("全部 3 项")
+	click("tab:日历")
+	if !session.HasText("校对发布说明") || !session.HasText("09:00–09:30") {
+		t.Fatal("new slot is missing from its calendar day")
+	}
+}
+
 func TestWorkbenchCanSelectTasksForBatchOperations(t *testing.T) {
 	m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部", tasks: []todo.Task{{ID: 1, Title: "整理会议纪要"}, {ID: 2, Title: "回邮件"}}}
 	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
@@ -173,6 +240,27 @@ func TestWorkbenchSearchStaysBetweenCategoryAndSource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWorkspaceFindShortcutFocusesSearch(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部"}
+		page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, compact) }})
+		config := app.Config{Width: 1040, Height: 650, OnShortcut: func(event gfx.KeyEvent) gfx.EventResult {
+			return m.handleWorkspaceShortcut(compact, event)
+		}}
+		session, err := headless.Open(ui.Configure(page, config), nil, headless.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(session.Close)
+		if err := session.Keys("Ctrl+F"); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Type("待办关键字"); err != nil || m.search != "待办关键字" {
+			t.Fatalf("Ctrl+F did not focus the search field (compact %t, query %q, error %v)", compact, m.search, err)
+		}
 	}
 }
 

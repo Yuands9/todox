@@ -1,9 +1,45 @@
 package todo
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"time"
 )
+
+// TodaySuggestions favors unfinished earlier plans, then near-term deadlines.
+func TodaySuggestions(tasks []Task, now time.Time) []Task {
+	today, horizon := now.Format(DateLayout), now.AddDate(0, 0, 7).Format(DateLayout)
+	priority := func(task Task) string {
+		day := task.ScheduledDay()
+		if day > today {
+			return ""
+		}
+		if task.PlannedOn != "" && task.PlannedOn < today {
+			return "0" + task.PlannedOn
+		}
+		if day != "" && day < today {
+			return "0" + day
+		}
+		if task.Due > today && task.Due <= horizon {
+			return "1" + task.Due
+		}
+		return ""
+	}
+	var suggestions []Task
+	for _, task := range tasks {
+		if task.State != Pending && task.State != Active || task.DeletedAt != 0 || task.Archived || task.ProjectFollowUp || task.IsToday(now) || priority(task) == "" {
+			continue
+		}
+		suggestions = append(suggestions, task)
+		slices.SortStableFunc(suggestions, func(a, b Task) int { return cmp.Compare(priority(a), priority(b)) })
+		if len(suggestions) > 4 {
+			suggestions[4] = Task{}
+			suggestions = suggestions[:4]
+		}
+	}
+	return suggestions
+}
 
 func (task Task) nextDue(date time.Time) time.Time {
 	switch task.Repeat {

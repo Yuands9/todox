@@ -84,10 +84,30 @@ echo "Go standard library|$(go env GOROOT)" >> "$stage/modules"
     cat cmd/todox/assets/ai-providers/LICENSE.txt
 } > "$resources/THIRD-PARTY-NOTICES.txt"
 
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
 archive="$product-macos-$arch.zip"
-ditto --norsrc --noextattr -c -k --keepParent "$app" "$stage/$archive"
+if [[ "$channel" == stable && -n "${TODOX_MAC_SIGN_IDENTITY:-}${TODOX_MAC_NOTARY_PROFILE:-}" ]]; then
+    : "${TODOX_MAC_SIGN_IDENTITY:?Developer ID Application signing identity is required}"
+    : "${TODOX_MAC_NOTARY_PROFILE:?A notarytool keychain profile is required}"
+    keychain=()
+    if [[ -n "${TODOX_MAC_SIGN_KEYCHAIN:-}" ]]; then keychain=(--keychain "$TODOX_MAC_SIGN_KEYCHAIN"); fi
+    codesign --force --options runtime --timestamp --sign "$TODOX_MAC_SIGN_IDENTITY" ${keychain[@]+"${keychain[@]}"} "$app"
+    codesign --verify --strict "$app"
+    ditto -c -k --keepParent "$app" "$stage/notarization.zip"
+    xcrun notarytool submit "$stage/notarization.zip" --keychain-profile "$TODOX_MAC_NOTARY_PROFILE" \
+        ${keychain[@]+"${keychain[@]}"} --wait --output-format plist > "$stage/notary.plist"
+    if [[ $(plutil -extract status raw "$stage/notary.plist") != Accepted ]]; then
+        plutil -p "$stage/notary.plist" >&2
+        exit 1
+    fi
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    # Preserve the stapled ticket in the exact ZIP users download.
+    ditto -c -k --keepParent "$app" "$stage/$archive"
+else
+    codesign --force --sign - "$app"
+    ditto --norsrc --noextattr -c -k --keepParent "$app" "$stage/$archive"
+fi
+codesign --verify --strict "$app"
 # Keep the installed bundle available throughout replacement. BSD mv cannot
 # atomically replace a nonempty directory, so use the native exchange syscall.
 clang -x c - -o "$stage/publish" <<'C'

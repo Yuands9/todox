@@ -1,18 +1,132 @@
 package todo
 
 import (
+	"context"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 )
 
-const removePlanningForLegacyFixture = `
+const removeTimeBlocksForLegacyFixture = `
+DROP INDEX task_children;
+ALTER TABLE tasks DROP COLUMN parent_id;
+ALTER TABLE tasks DROP COLUMN duration_minutes;
+ALTER TABLE tasks DROP COLUMN scheduled_at;
+`
+
+const removePlanningForLegacyFixture = removeTimeBlocksForLegacyFixture + `
 ALTER TABLE tasks DROP COLUMN repeat_days;
 ALTER TABLE tasks DROP COLUMN repeat_interval;
 ALTER TABLE tasks DROP COLUMN repeat_month_day;
 ALTER TABLE tasks DROP COLUMN planned_on;
 ALTER TABLE tasks DROP COLUMN deleted_at;
 `
+
+func TestVersionSevenTaskKeepsPlanStepsAndSyncFingerprint(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	id, err := store.Save(Task{Title: "旧任务", Steps: []Step{{Title: "保留的步骤", Done: true}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PlanToday(id, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(removeTimeBlocksForLegacyFixture + `PRAGMA user_version=7;`); err != nil {
+		t.Fatal(err)
+	}
+	oldHash, err := store.localSyncFingerprint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "v7.zip")
+	if err := store.Backup(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	store, err = Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if hash, err := store.localSyncFingerprint(ctx); err != nil || hash != oldHash {
+		t.Fatalf("schema migration changed unmodified sync content: %q, %v", hash, err)
+	}
+	old, err := store.PrepareRestore(ctx, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := store.applyRestore(ctx, old, false); err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.Task(id)
+	if err != nil || task.PlannedOn != "2026-12-03" || task.DoneStepCount != 1 || task.ScheduledAt != "" || task.ParentID != 0 {
+		t.Fatalf("legacy task: %+v; %v", task, err)
+	}
+}
+
+func TestIndependentSubtaskTimeBlockAndTodaySuggestions(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	save := func(task Task) int64 {
+		t.Helper()
+		id, err := store.Save(task, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	parent := save(Task{Title: "父任务", Steps: []Step{{Title: "保留勾选"}}})
+	yesterday := save(Task{Title: "昨天的计划"})
+	if err := store.PlanToday(yesterday, true, now.AddDate(0, 0, -1)); err != nil {
+		t.Fatal(err)
+	}
+	child := save(Task{Title: "可单独完成", ParentID: parent, ScheduledAt: "2026-12-03 10:00", DurationMinutes: 45, Due: "2026-12-06"})
+	upcoming := save(Task{Title: "即将交付", Due: "2026-12-08"})
+	if _, err := store.Save(Task{Title: "不支持嵌套", ParentID: child}, now); err == nil {
+		t.Fatal("created a nested subtask")
+	}
+	if _, err := store.Save(Task{Title: "超出当天", ScheduledAt: "2026-12-03 23:50", DurationMinutes: 20}, now); err == nil {
+		t.Fatal("accepted a duration overflowing the scheduled day")
+	}
+	items, err := store.Subtasks(parent)
+	if err != nil || len(items) != 1 || items[0].ID != child || items[0].TimeBlock() != "10:00–10:45" || !items[0].IsToday(now) || items[0].IsInbox() {
+		t.Fatalf("child scheduling: %+v; %v", items, err)
+	}
+	tasks, err := store.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suggestions := TodaySuggestions(tasks, now)
+	if len(suggestions) != 2 || suggestions[0].ID != yesterday || suggestions[1].ID != upcoming {
+		t.Fatalf("suggestions: %+v", suggestions)
+	}
+	if err := store.SetState(child, Done, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := store.Task(parent); err != nil || task.State != Pending || !task.IsInbox() || task.StepCount != 1 {
+		t.Fatalf("subtask changed parent: %+v; %v", task, err)
+	}
+	if err := store.TrashTask(parent, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PurgeTask(parent); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := store.Task(child); err != nil || task.ParentID != 0 || task.State != Done || task.Due != "2026-12-06" {
+		t.Fatalf("subtask lost on parent deletion: %+v; %v", task, err)
+	}
+}
 
 func TestMonthlyOccurrenceKeepsAnchorAndPriority(t *testing.T) {
 	store, err := Open(t.TempDir())

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vivaui/viva/ui"
@@ -73,6 +75,7 @@ func (m *model) taskSchedule(c ui.C, form *taskForm) {
 			ui.TextField(c.Part("repeat-interval"), &form.repeatInterval, "每隔多少天", "天数（1–365）").MaxWidth(180)
 		}
 	})
+	m.taskTimeSlot(c.Part("task-slot"), form)
 	m.formSection(c.Part("reminder-section"), "提醒时间", func() {
 		if form.remindAt == "" {
 			ui.Text(c.Part("empty"), "暂无提醒").Muted().FontSize(13)
@@ -116,6 +119,63 @@ func (m *model) taskSchedule(c ui.C, form *taskForm) {
 	})
 }
 
+func slotDurationText(minutes int) string {
+	if minutes == 0 {
+		return ""
+	}
+	return strconv.Itoa(minutes)
+}
+
+func (m *model) taskTimeSlot(c ui.C, form *taskForm) {
+	if !form.slotOpen && form.task.ScheduledAt == "" {
+		if ui.Button(c.Part("add"), "安排时段…").Icon(clockIcon).Outline().Small().
+			Tooltip("在日历上预留做这项任务的时间").Clicked() {
+			day := form.task.Due
+			if day == "" {
+				day = time.Now().Format(todo.DateLayout)
+			}
+			form.slotOpen, form.task.ScheduledAt, form.slotDuration = true, day+" 09:00", "30"
+		}
+		return
+	}
+	m.formSection(c, "安排时段", func() {
+		ui.Flow(c.Part("fields")).FillWidth().Gap(8).Children(func() {
+			ui.Column(c.Part("start-group")).Gap(4).Children(func() {
+				ui.Text(c, "开始日期和时间").FontSize(12).Muted()
+				ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+					ui.TextField(c.Part("start"), &form.task.ScheduledAt, "时段开始时间", "YYYY-MM-DD HH:MM").Width(160)
+					if ui.Button(c.Part("picker"), "选择开始时间").Icon(calendarIcon).IconOnly().Outline().Size(32, 32).Tooltip("选择开始时间").Clicked() {
+						start, err := time.ParseInLocation(todo.TimestampLayout, form.task.ScheduledAt, time.Local)
+						if err != nil {
+							start = time.Now().Truncate(time.Minute)
+						}
+						m.quick = &taskDialog{open: true, task: form.task, title: "时段开始时间", date: start, month: monthStart(start),
+							isTimeBlock: true, dateText: start.Format(todo.DateLayout), clock: start.Format("15:04"),
+							onTime: func(at time.Time) { form.task.ScheduledAt = at.Format(todo.TimestampLayout) }}
+					}
+				})
+			})
+			ui.Column(c.Part("duration-group")).Gap(4).Children(func() {
+				ui.Text(c, "时长（分钟）").FontSize(12).Muted()
+				ui.TextField(c.Part("minutes"), &form.slotDuration, "时长（分钟）", "30").Width(76)
+			})
+		})
+		ui.Row(c.Part("actions")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Children(func() {
+				start, err := time.Parse(todo.TimestampLayout, strings.TrimSpace(form.task.ScheduledAt))
+				minutes, _ := strconv.Atoi(strings.TrimSpace(form.slotDuration))
+				if err == nil && minutes > 0 && minutes <= 1440-start.Hour()*60-start.Minute() {
+					slot := todo.Task{ScheduledAt: start.Format(todo.TimestampLayout), DurationMinutes: minutes}
+					ui.Text(c.Part("range"), slot.TimeBlock()).Muted().FontSize(12)
+				}
+			})
+			if ui.Button(c.Part("clear"), "清除时段").Ghost().Small().Clicked() {
+				form.slotOpen, form.task.ScheduledAt, form.slotDuration = false, "", ""
+			}
+		})
+	})
+}
+
 func (form *taskForm) setScheduleReminders(values []string) {
 	form.remindAt, form.otherReminders = "", nil
 	if len(values) > 0 {
@@ -132,7 +192,7 @@ func (m *model) editScheduleReminder(form *taskForm, index int, value string) {
 		task.ReminderAt = at.Unix()
 	}
 	dialog := newDateDialog(task, true)
-	dialog.onReminder = func(at time.Time) { form.updateScheduleReminder(index, at.Format(todo.TimestampLayout)) }
+	dialog.onTime = func(at time.Time) { form.updateScheduleReminder(index, at.Format(todo.TimestampLayout)) }
 	m.quick = dialog
 	m.repaint()
 }

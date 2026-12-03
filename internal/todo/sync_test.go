@@ -1,11 +1,59 @@
 package todo
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestFolderSyncCarriesSubtaskScheduleAndKeepsCalendarSubscriptionLocal(t *testing.T) {
+	ctx, directory := context.Background(), t.TempDir()
+	first, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if err := first.SetCalendarSubscription("https://example.test/personal.ics?key=private"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.SetCalendarSubscription("https://example.test/team.ics"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	parent, err := first.Save(Task{Title: "共享父任务"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Save(Task{Title: "共享子任务", ParentID: parent, ScheduledAt: "2026-12-03 09:00", DurationMinutes: 30}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Sync(ctx, directory, ""); err != nil {
+		t.Fatal(err)
+	}
+	review, err := second.Sync(ctx, directory, "")
+	if err != nil || len(review.Heads) != 1 {
+		t.Fatalf("initial sync review: %+v, %v", review, err)
+	}
+	if _, err := second.Sync(ctx, directory, review.Heads[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := second.Subtasks(parent)
+	if err != nil || len(items) != 1 || items[0].ScheduledAt != "2026-12-03 09:00" || items[0].DurationMinutes != 30 {
+		t.Fatalf("received child: %+v, %v", items, err)
+	}
+	if address, err := second.CalendarSubscription(); err != nil || address != "https://example.test/team.ics" {
+		t.Fatalf("calendar subscription was overwritten: %q, %v", address, err)
+	}
+}
 
 func TestFolderSyncPreservesOfflineVersionsAndDeviceSettings(t *testing.T) {
 	ctx, folder := context.Background(), t.TempDir()
@@ -80,4 +128,78 @@ func TestFolderSyncPreservesOfflineVersionsAndDeviceSettings(t *testing.T) {
 	if err != nil || len(old) != 4 {
 		t.Fatalf("history did not preserve both versions: %v, %v", old, err)
 	}
+	first.SnapshotTempDir = filepath.Join(folder, "no-snapshot-directory")
+	if result := sync(first, ""); result.Message != "本机和共享版本一致" {
+		t.Fatalf("unchanged task library needed a snapshot: %+v", result)
+	}
+}
+
+func TestSyncAttachmentHashMatchesEarlierVersion(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, err = store.Save(Task{Title: "附件", Attachments: []Attachment{{Name: `引号"与 < > &.txt`, Data: []byte{0, 1, 2, 3}}}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO attachments(task_id,name,data) VALUES (1,'空附件',X'')`); err != nil {
+		t.Fatal(err)
+	}
+	previous := testSyncAttachmentDigest(t, store, false)
+	if current := testSyncAttachmentDigest(t, store, true); !bytes.Equal(current, previous) {
+		t.Fatalf("streaming digest %x differs from the older encoding %x", current, previous)
+	}
+}
+
+func BenchmarkSyncAttachmentHash(b *testing.B) {
+	store, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+	const size = 16 << 20
+	_, err = store.Save(Task{Title: "文件", Attachments: []Attachment{{Name: "sample.bin", Size: size, Data: make([]byte, size)}}}, time.Now())
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, name := range []string{"EarlierEncoding", "Streaming"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				testSyncAttachmentDigest(b, store, name == "Streaming")
+			}
+		})
+	}
+}
+
+func testSyncAttachmentDigest(t testing.TB, store *Store, streaming bool) []byte {
+	t.Helper()
+	rows, err := store.db.Query(`SELECT * FROM attachments ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	digest := sha256.New()
+	if streaming {
+		if err := hashSyncAttachments(rows, digest); err != nil {
+			t.Fatal(err)
+		}
+		return digest.Sum(nil)
+	}
+	encoder := json.NewEncoder(digest)
+	for rows.Next() {
+		var id, taskID, name, data any
+		if err := rows.Scan(&id, &taskID, &name, &data); err != nil {
+			t.Fatal(err)
+		}
+		if err := encoder.Encode([]any{id, taskID, name, data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return digest.Sum(nil)
 }

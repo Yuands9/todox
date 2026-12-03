@@ -23,7 +23,7 @@ func TestShortcutSettingsRecordsAndAppliesBindings(t *testing.T) {
 	form.section = settingsShortcuts
 	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.settingsView(c, false) }})
 	config := ui.Configure(page, app.Config{Width: 950, Height: 660, OnShortcut: func(event gfx.KeyEvent) gfx.EventResult {
-		return m.handlePasteShortcut(false, event)
+		return m.handleWorkspaceShortcut(false, event)
 	}})
 	session, err := headless.Open(config, nil, headless.Options{})
 	if err != nil {

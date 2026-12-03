@@ -62,17 +62,25 @@ type model struct {
 	savedTaskFilters                        []todo.TaskFilter
 	advancedTaskFilter                      todo.TaskFilter
 	advancedTaskFilterOpen                  bool
+	namingTaskFilter                        bool
 	batchSelection                          map[int64]*bool
 	batchDue                                string
 	batchCategory                           int64
 	panelFiltersOpen                        bool
 	panelSearchOpen                         bool
+	focusTaskSearch                         bool
+	todaySuggestionsOpen                    bool
 	quick                                   *taskDialog
 	stages                                  []todo.Stage
 	search, source, filter, tab             string
 	calendarMonth, calendarDay              time.Time
 	calendarWeek                            bool
 	calendarFile                            string
+	calendarSubscription, calendarDraft     string
+	calendarEditing, calendarLoading        bool
+	calendarForceRefresh                    bool
+	calendarGeneration                      int
+	calendarEventsAt                        time.Time
 	calendarEventDay                        string
 	calendarEvents                          []todo.ExternalEvent
 	calendarEventError                      string
@@ -334,7 +342,7 @@ func (m *model) open(compact bool, origin *gfx.Point) error {
 		},
 		OnCloseRequest: func(func()) { m.hideWorkspace(compact) },
 		OnKey:          func(event gfx.KeyEvent) gfx.EventResult { return m.handleKey(window, event) },
-		OnShortcut:     func(event gfx.KeyEvent) gfx.EventResult { return m.handlePasteShortcut(compact, event) },
+		OnShortcut:     func(event gfx.KeyEvent) gfx.EventResult { return m.handleWorkspaceShortcut(compact, event) },
 		OnDeactivate: func() gfx.EventResult {
 			m.cancelShortcutRecording(m.settingsDraft)
 			return gfx.EventResult{}
@@ -562,8 +570,10 @@ func (m *model) reload() {
 	m.categories = categories
 	m.savedTaskFilters, _ = m.store.SavedTaskFilters()
 	m.calendarFile, _ = m.store.CalendarFile()
+	m.calendarSubscription, _ = m.store.CalendarSubscription()
 	m.syncFolder, _ = m.store.SyncFolder()
 	m.calendarEventDay = ""
+	m.calendarGeneration++
 	if m.filter == "回收站" {
 		m.reloadTrash()
 	}
@@ -607,7 +617,7 @@ func (m *model) refreshTask(id int64) {
 		previous := m.tasks[index]
 		m.tasks[index] = task
 		if m.phonetic != nil && (previous.Title != task.Title || previous.Source != task.Source) {
-			m.phonetic[id] = taskPhonetics(task)
+			delete(m.phonetic, id)
 		}
 	} else {
 		index = slices.IndexFunc(m.tasks, func(item todo.Task) bool {
@@ -617,9 +627,6 @@ func (m *model) refreshTask(id int64) {
 			index = len(m.tasks)
 		}
 		m.tasks = slices.Insert(m.tasks, index, task)
-		if m.phonetic != nil {
-			m.phonetic[id] = taskPhonetics(task)
-		}
 	}
 	m.resizePreview()
 	m.repaint()

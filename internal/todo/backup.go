@@ -376,6 +376,8 @@ func (store *Store) applyRestore(ctx context.Context, backup *Restore, syncTasks
 		fields = taskFieldsV3
 	case 5, 6:
 		fields = taskFieldsV6
+	case 7:
+		fields = taskFieldsV7
 	}
 	replace := `
 DELETE FROM tasks;

@@ -20,6 +20,8 @@ func matchesFilter(task todo.Task, filter string, now time.Time) bool {
 	switch filter {
 	case "今日":
 		return task.IsToday(now)
+	case "收件箱":
+		return task.IsInbox()
 	case "未开始", "进行中", "已完成", "已搁置":
 		return filter == stateLabel(task.State)
 	default:
@@ -55,11 +57,11 @@ func (m *model) listFilterCategories(c ui.C, now time.Time, collapsed bool) {
 			name string
 			icon gfx.Icon
 		}{
-			{"今日", calendarIcon}, {"全部", stepsIcon}, {"未开始", taskCircleIcon},
+			{"今日", calendarIcon}, {"全部", stepsIcon}, {"收件箱", storageIcon}, {"未开始", taskCircleIcon},
 			{"进行中", playIcon}, {"已完成", checkIcon}, {"已搁置", pauseTaskIcon}, {"归档", storageIcon},
 		} {
 			name := status.name
-			if !collapsed && index == 2 {
+			if !collapsed && index == 3 {
 				ui.Text(c.Part("status-heading"), "状态").PadLeft(9).FontSize(12).Muted()
 			}
 			var count int
@@ -71,6 +73,10 @@ func (m *model) listFilterCategories(c ui.C, now time.Time, collapsed bool) {
 			description := fmt.Sprintf("%s %d 项", name, count)
 			if m.sidebarFilterRow(c.Key(name), name, description, count, status.icon, 0, 42, collapsed, m.filter == name) {
 				m.filter = name
+				if name == "收件箱" {
+					m.categoryFilter = 0
+					m.advancedTaskFilter = todo.TaskFilter{}
+				}
 				m.repaint()
 			}
 		}
@@ -119,6 +125,7 @@ func (m *model) listFilterCategories(c ui.C, now time.Time, collapsed bool) {
 			if button.Clicked() {
 				c.After(func() {
 					m.advancedTaskFilter, m.advancedTaskFilterOpen = filter, true
+					m.namingTaskFilter = false
 					m.categoryFilter, m.filter, m.tab = filter.CategoryID, filter.Status, "列表"
 					m.batchSelection = nil
 					m.repaint()
@@ -175,7 +182,9 @@ func (m *model) compactTaskList(c ui.C, now time.Time) {
 			}
 			if search.Clicked() {
 				m.panelSearchOpen = !m.panelSearchOpen
-				if !m.panelSearchOpen {
+				if m.panelSearchOpen {
+					m.focusTaskSearch = true
+				} else {
 					m.search = ""
 				}
 				m.repaint()
@@ -194,7 +203,11 @@ func (m *model) compactTaskList(c ui.C, now time.Time) {
 			}
 		})
 		if m.panelSearchOpen || m.search != "" {
-			ui.TextField(c.Part("search-entry"), &m.search, "搜索待办", "搜索标题、备注或来源").FillWidth().Height(32)
+			field := ui.TextField(c.Part("search-entry"), &m.search, "搜索待办", "搜索标题、备注或来源").FillWidth().Height(32)
+			if m.focusTaskSearch {
+				field.RequestFocus()
+				m.focusTaskSearch = false
+			}
 		}
 		if m.panelFiltersOpen {
 			ui.Row(c.Part("filter-options")).FillWidth().PadX(6).Gap(7).Items(ui.Center).Radius(9).Background(m.theme.Muted).Children(func() {
@@ -222,6 +235,9 @@ func (m *model) compactTaskList(c ui.C, now time.Time) {
 		if m.reminderTaskID != 0 {
 			m.reminderBanner(c.Part("reminder"))
 		}
+		if filter == "今日" && m.hasNoTaskFilters() {
+			m.todaySuggestions(c.Part("suggestions"), now)
+		}
 		content := c.Part("tasks").Key(filter)
 		m.workspaceTaskRows(content, tasks, filter, "列表", now, true)
 	})
@@ -244,13 +260,17 @@ func (m *model) sourceSelector(c ui.C, width float32) ui.Box {
 
 func (m *model) compactFilters(c ui.C) {
 	ui.Row(c).FillWidth().Gap(3).Items(ui.Center).Children(func() {
-		for _, name := range []string{"全部", "今日", "未开始", "进行中", "已完成", "已搁置"} {
+		for _, name := range []string{"全部", "今日", "收件箱", "未开始", "进行中", "已完成", "已搁置"} {
 			button := ui.Button(c.Key(name), name).Ghost().Small().Grow(1).MinWidth(0).Height(30).PadX(5).Radius(8)
 			if m.filter == name {
 				button.Secondary()
 			}
 			if button.Clicked() {
 				m.filter = name
+				if name == "收件箱" {
+					m.categoryFilter = 0
+					m.advancedTaskFilter = todo.TaskFilter{}
+				}
 				m.repaint()
 			}
 		}

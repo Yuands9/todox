@@ -70,7 +70,11 @@ func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
 			}
 			ui.Menu(c.Key("actions"), more, &state.more, drawMenu)
 		})
-		ui.Row(c.Key("meta")).FillWidth().PadLeft(3).Gap(4).Items(ui.Center).Children(func() {
+		metadata := ui.Row
+		if narrow {
+			metadata = ui.Flow
+		}
+		metadata(c.Key("meta")).FillWidth().PadLeft(3).Gap(4).Items(ui.Center).Children(func() {
 			m.cardMetadata(c, task, state, window, narrow, category.Name)
 		})
 	})
@@ -156,6 +160,14 @@ func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, windo
 			ui.Menu(c.Key("dueMenu"), chip, &state.due, func(menu *ui.MenuItems) {
 				m.dueMenu(c, menu, task, window)
 			})
+		}
+	}
+	if label := task.TimeBlock(); label != "" && task.State != todo.Done {
+		if m.tab != "日历" || task.ScheduledDay() != m.calendarDay.Format(todo.DateLayout) {
+			label = task.ScheduledDay()[5:] + " " + label
+		}
+		if m.cardChip(c.Part("slot"), label, clockIcon, "安排时段 "+task.ScheduledAt).Clicked() {
+			c.After(func() { m.openCardTask(task.ID, window, "排期") })
 		}
 	}
 	if narrow {
@@ -287,6 +299,12 @@ func (m *model) cardMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window int)
 	}
 	if task.StepCount > 0 && menu.Item("查看步骤").Clicked() {
 		c.After(func() { m.openStepDialog(task.ID) })
+	}
+	if !task.ProjectFollowUp && menu.Item("子任务").Clicked() {
+		c.After(func() { m.openCardTask(task.ID, window, "子任务") })
+	}
+	if !task.ProjectFollowUp && menu.Item("安排时段…").Clicked() {
+		c.After(func() { m.openCardTask(task.ID, window, "排期") })
 	}
 	if task.AttachmentCount > 0 && menu.Item("查看附件").Clicked() {
 		c.After(func() { m.openCardTask(task.ID, window, "附件") })

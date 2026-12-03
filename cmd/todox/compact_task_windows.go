@@ -12,7 +12,7 @@ import (
 
 func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 	task := &form.task
-	if form.section == "步骤" || form.section == "状态" || form.section == "附件" {
+	if form.section == "步骤" || form.section == "子任务" || form.section == "状态" || form.section == "附件" {
 		if ui.Button(c.Part("back"), "返回任务内容").Icon(backIcon).Outline().Small().Clicked() {
 			form.section = "内容"
 			m.repaint()
@@ -20,6 +20,8 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 		switch form.section {
 		case "步骤":
 			m.formSection(c.Part("steps"), "任务步骤", func() { m.stepsView(c, form) })
+		case "子任务":
+			m.subtasksView(c.Part("subtasks"), form)
 		case "状态":
 			m.taskStateView(c.Part("state"), *task)
 		case "附件":
@@ -64,7 +66,7 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 		m.organizeView(c.Part("captured-ai"), form)
 	}
 	ui.Column(c.Part("details")).FillWidth().Gap(10).Children(func() {
-		ui.Row(c.Part("content-heading")).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+		ui.Flow(c.Part("content-heading")).FillWidth().Gap(5).Children(func() {
 			ui.Text(c, "任务内容").Bold().FontSize(13).Grow(1)
 			steps := "步骤"
 			if total := len(task.Steps); total != 0 {
@@ -72,6 +74,10 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 			}
 			if ui.Button(c.Part("steps"), steps).Icon(stepsIcon).Outline().Small().Clicked() {
 				form.section = "步骤"
+				m.repaint()
+			}
+			if task.ID != 0 && !task.ProjectFollowUp && ui.Button(c.Part("subtasks"), "子任务").Outline().Small().Clicked() {
+				form.section = "子任务"
 				m.repaint()
 			}
 			if task.ID != 0 && ui.Button(c.Part("state"), m.taskStateLabel(*task)).Outline().Small().Clicked() {
@@ -108,24 +114,30 @@ func (m *model) compactTaskSchedule(c ui.C, form *taskForm) {
 		form.section = "内容"
 	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, "交付时间").Muted().FontSize(12)
+		ui.Row(c.Part("due-heading")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, "交付日期").Muted().FontSize(12).Grow(1)
+			if task.Due != "" {
+				ui.Text(c.Part("date-value"), task.Due).FontSize(12)
+			}
+		})
 		ui.Row(c.Part("quick-dates")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-			for day, name := range []string{"今天", "明天", "后天"} {
-				value := now.AddDate(0, 0, day).Format(todo.DateLayout)
-				button := ui.Button(c.Key(name), name).Outline().Small().Radius(7)
-				if task.Due == value {
-					button.Secondary()
-				}
-				if button.Clicked() {
-					task.Due = value
-					m.repaint()
+			label := "日期与提醒"
+			if form.showSchedule {
+				label = "收起日期与提醒"
+			} else {
+				for day, name := range []string{"今天", "明天", "后天"} {
+					value := now.AddDate(0, 0, day).Format(todo.DateLayout)
+					button := ui.Button(c.Key(name), name).Outline().Small().Radius(7)
+					if task.Due == value {
+						button.Secondary()
+					}
+					if button.Clicked() {
+						task.Due = value
+						m.repaint()
+					}
 				}
 			}
 			ui.Row(c).Grow(1)
-			label := "日期与提醒"
-			if task.Due != "" {
-				label = task.Due
-			}
 			if ui.Button(c.Part("date"), label).Icon(calendarIcon).Outline().Small().Clicked() {
 				form.showSchedule = !form.showSchedule
 				m.repaint()
@@ -133,6 +145,8 @@ func (m *model) compactTaskSchedule(c ui.C, form *taskForm) {
 		})
 		if form.showSchedule {
 			m.taskSchedule(c.Part("fields"), form)
+		} else {
+			m.taskTimeSlot(c.Part("slot"), form)
 		}
 	})
 }

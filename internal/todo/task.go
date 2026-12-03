@@ -2,6 +2,7 @@ package todo
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -51,6 +52,9 @@ type Task struct {
 	CreatedAt       int64 // Unix seconds.
 	StartedOn       string
 	PlannedOn       string // Day the user chose to work on the task.
+	ScheduledAt     string // Local start of a reserved calendar slot.
+	DurationMinutes int
+	ParentID        int64 // Zero for a standalone task.
 	DeletedAt       int64
 	CompletedAt     int64   // Unix seconds.
 	ReminderAt      int64   // Unix seconds, zero disables the reminder.
@@ -187,7 +191,26 @@ func (task Task) IsToday(now time.Time) bool {
 	if task.ProjectFollowUp {
 		return task.ReminderAt > 0 && task.ReminderAt <= now.Unix()
 	}
-	return task.PlannedOn == today || (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
+	return task.PlannedOn == today || task.ScheduledDay() == today || (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
+}
+
+func (task Task) IsInbox() bool {
+	return task.State == Pending && task.DeletedAt == 0 && !task.Archived && !task.ProjectFollowUp &&
+		task.ProjectID == 0 && task.CategoryID == 0 && task.ParentID == 0 && task.Due == "" && task.PlannedOn == "" && task.ScheduledAt == ""
+}
+
+func (task Task) ScheduledDay() string {
+	day, _, _ := strings.Cut(task.ScheduledAt, " ")
+	return day
+}
+
+func (task Task) TimeBlock() string {
+	start, err := time.Parse(TimestampLayout, task.ScheduledAt)
+	if err != nil {
+		return ""
+	}
+	end := start.Hour()*60 + start.Minute() + task.DurationMinutes
+	return fmt.Sprintf("%s–%02d:%02d", start.Format("15:04"), end/60, end%60)
 }
 
 func (task *Task) validate(now time.Time) error {
@@ -205,6 +228,23 @@ func (task *Task) validate(now time.Time) error {
 	if task.Due != "" {
 		if _, err := time.Parse(DateLayout, task.Due); err != nil {
 			return errors.New("交付日期格式应为 YYYY-MM-DD")
+		}
+	}
+	task.ScheduledAt = strings.TrimSpace(task.ScheduledAt)
+	if task.ScheduledAt == "" {
+		if task.DurationMinutes != 0 {
+			return errors.New("设置时长前请填写开始日期和时间")
+		}
+	} else {
+		start, err := time.Parse(TimestampLayout, task.ScheduledAt)
+		if err != nil || start.Format(TimestampLayout) != task.ScheduledAt {
+			return errors.New("开始时间格式应为 YYYY-MM-DD HH:MM")
+		}
+		if task.DurationMinutes < 1 || task.DurationMinutes > 1440 || start.Hour()*60+start.Minute()+task.DurationMinutes > 1440 {
+			return errors.New("任务时段须在同一天内，时长至少 1 分钟")
+		}
+		if task.ProjectFollowUp {
+			return errors.New("项目跟进通过提醒时间安排")
 		}
 	}
 	if task.Repeat < NoRepeat || task.Repeat > EveryNDays {

@@ -169,6 +169,7 @@ NSDictionary *TXResetShortcuts(void) {
     NSMenu *tasks = [NSMenu new];
     [main addItemWithTitle:@"任务" action:NULL keyEquivalent:@""].submenu = tasks;
     action(tasks,@"新建任务…",self,@selector(quickAction:),@"n");
+    action(tasks,@"搜索待办",self,@selector(findTask:),@"f");
     action(tasks,@"工作台",self,@selector(workspaceAction:),@"1");
     action(tasks,@"快捷面板",self,@selector(panelAction:),@"2");
     NSApp.mainMenu = main;
@@ -267,6 +268,7 @@ NSDictionary *TXResetShortcuts(void) {
     return menu;
 }
 - (void)settingsAction:(id)sender { [self hidePreview]; TXShowSettings(); }
+- (void)findTask:(id)sender { if (!NSApp.modalWindow) TXFocusTaskSearch(); }
 - (void)workspaceAction:(id)sender {
     [self hidePreview]; [_compact close]; TXShowWorkspace();
     if ([_settings[@"compact"] boolValue]) [self save:@{@"compact":@NO}];

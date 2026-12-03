@@ -11,6 +11,40 @@ import (
 	"todox/internal/todo"
 )
 
+func TestCompactScheduleKeepsOneTimeSlotEditor(t *testing.T) {
+	now := time.Now()
+	form := &taskForm{task: todo.Task{Title: "整理会议记录", Due: now.Format(todo.DateLayout)}, section: "内容"}
+	form.slotOpen, form.task.ScheduledAt, form.slotDuration = true, now.Format(todo.DateLayout)+" 09:15", "45"
+	m := &model{draft: form, theme: seriesTheme(false)}
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, true) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 410, Height: 920}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	checkSlot := func() {
+		t.Helper()
+		var starts int
+		for _, hit := range session.Snapshot().Hits {
+			if hit.Label == "时段开始时间" {
+				starts++
+			}
+		}
+		if starts != 1 || !session.HasText("09:15–10:00") {
+			t.Fatalf("time slot editors visible: %d", starts)
+		}
+	}
+	checkSlot()
+	if err := session.ClickLabel("button:日期与提醒"); err != nil {
+		t.Fatal(err)
+	}
+	checkSlot()
+	if err := session.ClickLabel("button:收起日期与提醒"); err != nil {
+		t.Fatal(err)
+	}
+	checkSlot()
+}
+
 func TestScheduleDateEntryAndReminderList(t *testing.T) {
 	form := &taskForm{task: todo.Task{Title: "排期测试"}}
 	m := &model{theme: seriesTheme(false), draft: form}

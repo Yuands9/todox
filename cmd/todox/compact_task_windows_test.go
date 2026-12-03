@@ -193,7 +193,7 @@ func TestPastedImageResumesAfterAIConfiguration(t *testing.T) {
 		page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, true) }})
 		config := ui.Configure(page, app.Config{Width: panelWidth, Height: panelHeight})
 		config.TextInput = m.pasteTaskTextInput(config.TextInput)
-		config.OnShortcut = func(event gfx.KeyEvent) gfx.EventResult { return m.handlePasteShortcut(true, event) }
+		config.OnShortcut = func(event gfx.KeyEvent) gfx.EventResult { return m.handleWorkspaceShortcut(true, event) }
 		session, err := headless.Open(config, nil, headless.Options{Scale: 1})
 		if err != nil {
 			return err

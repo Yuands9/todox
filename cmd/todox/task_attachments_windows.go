@@ -20,18 +20,29 @@ import (
 	"todox/internal/todo"
 )
 
+const inlineAttachmentPreviews = 2
+
 func (m *model) attachmentsView(c ui.C, form *taskForm) {
+	inlineCount := 0
 	for i, attachment := range form.task.Attachments {
+		picture := attachment.Size > 0 && isPictureAttachment(attachment)
+		inline := picture && inlineCount < inlineAttachmentPreviews
+		if inline {
+			inlineCount++
+		}
 		card := c.KeyInt(i)
 		ui.Column(card).FillWidth().Pad(8).Gap(6).Radius(9).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
-			if isPictureAttachment(attachment) && attachment.Size > 0 {
+			if inline {
 				available := max(80, min(680, c.Bounds().Width-58))
 				m.attachmentImageCard(card.Part("preview"), form, attachment, available)
 			}
 			ui.Row(card.Part("actions")).FillWidth().Items(ui.Center).Gap(4).Children(func() {
 				ui.Icon(card, attachmentIcon).Size(14, 14).Color(m.theme.MutedForeground)
 				ui.Text(card, attachment.Name).Grow(1).MinWidth(0).FontSize(12).Ellipsis().EllipsisTooltip(true)
-				if attachment.Size > 0 && isPictureAttachment(attachment) &&
+				if picture && !inline && ui.Button(card.Part("view"), "预览").Outline().Small().Tooltip("预览图片 "+attachment.Name).Clicked() {
+					c.After(func() { m.openAttachmentImage(form, attachment, attachmentPreview{}) })
+				}
+				if picture &&
 					ui.Button(card.Part("recognize"), "AI 识图").Outline().Small().Disabled(form.aiRunning != nil).Clicked() {
 					c.After(func() { m.organizePicture(form, attachment) })
 				}
@@ -89,7 +100,7 @@ type attachmentPreview struct {
 
 func (m *model) attachmentImageCard(c ui.C, form *taskForm, attachment todo.Attachment, available float32) {
 	const previewHeight = 286
-	density := min(4, max(1, int(math.Ceil(float64(c.Canvas().PixelScale())))))
+	density := min(2, max(1, int(math.Ceil(float64(c.Canvas().PixelScale())))))
 	// Resizing across a small interval reuses the same raster.
 	previewWidth := min(680, int(math.Ceil(float64(available)/128))*128)
 	target := image.Pt(previewWidth*density, previewHeight*density)
@@ -254,6 +265,20 @@ func (m *model) requestOriginalAttachment(form *taskForm, viewer *attachmentImag
 	})
 }
 
+func (m *model) requestFitAttachment(form *taskForm, viewer *attachmentImageViewer, target image.Point) {
+	if viewer.loading || viewer.failed || viewer.fit.Width != 0 || m.attachmentDecoding {
+		return
+	}
+	viewer.loading = true
+	m.decodeAttachment(form.task.ID, viewer.attachment, target, func(result attachmentPreview) {
+		viewer.loading = false
+		if form.imageViewer == viewer {
+			viewer.fit, viewer.size = result.bitmap, result.original
+			viewer.failed = result.bitmap.Width == 0
+		}
+	})
+}
+
 func (m *model) closeAttachmentImage(form *taskForm) {
 	if viewer := form.imageViewer; viewer != nil {
 		form.imageViewer = nil
@@ -332,20 +357,25 @@ func (viewer *attachmentImageViewer) paint(d *ui.DrawContext) {
 
 func (m *model) attachmentImageDialog(c ui.C, form *taskForm) {
 	viewer := form.imageViewer
+	width := max(280, min(900, c.Bounds().Width-38))
+	height := max(134, min(620, c.Bounds().Height-170))
 	if viewer.actual {
 		m.requestOriginalAttachment(form, viewer)
+	} else {
+		density := min(2, max(1, int(math.Ceil(float64(c.Canvas().PixelScale())))))
+		m.requestFitAttachment(form, viewer, image.Pt(int(width)*density, int(height)*density))
 	}
-	if ui.Modal(c, &viewer.open, viewer.name, ui.ModalSpec{Width: max(280, min(900, c.Bounds().Width-38))}, func() {
+	if ui.Modal(c, &viewer.open, viewer.name, ui.ModalSpec{Width: width}, func() {
 		if viewer.fit.Width == 0 && viewer.original.Width == 0 {
-			label := "无法打开原图，可另存附件后查看"
-			if viewer.loading {
-				label = "正在打开原图…"
+			label := "正在加载图片…"
+			if viewer.failed {
+				label = "无法预览此图片，可另存附件后查看"
 			}
 			ui.Text(c.Part("picture-state"), label).Muted().Pad(12)
 			return
 		}
 		ui.Control(c.Part("picture"), "图片预览", &viewer.handlers).Draw(viewer.paint).FillWidth().
-			Height(max(134, min(620, c.Bounds().Height-170))).Radius(8).Clip()
+			Height(height).Radius(8).Clip()
 		if viewer.actual && viewer.original.Width == 0 {
 			label := "正在打开原图…"
 			if viewer.failed {
@@ -354,7 +384,11 @@ func (m *model) attachmentImageDialog(c ui.C, form *taskForm) {
 			ui.Text(c, label).Muted().FontSize(12)
 		}
 	}, func() {
-		ui.Text(c, fmt.Sprintf("%d × %d", viewer.size.X, viewer.size.Y)).Muted().FontSize(12).Grow(1)
+		size := ""
+		if viewer.size.X > 0 {
+			size = fmt.Sprintf("%d × %d", viewer.size.X, viewer.size.Y)
+		}
+		ui.Text(c, size).Muted().FontSize(12).Grow(1)
 		actual := ui.Button(c.Part("zoom"), "100% 原始像素").Small().Ghost().
 			Disabled(viewer.fit.Width == 0).Tooltip("拖动查看超出窗口的部分")
 		if viewer.actual {

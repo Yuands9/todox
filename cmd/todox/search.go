@@ -80,10 +80,8 @@ func taskPhonetics(task todo.Task) string {
 	return title + "\n" + initials + "\n" + source + "\n" + sourceInitials
 }
 
-func phoneticIndex(tasks []todo.Task) map[int64]string {
-	index := make(map[int64]string, len(tasks))
-	for _, task := range tasks {
-		index[task.ID] = taskPhonetics(task)
-	}
-	return index
+func matchesTaskText(task todo.Task, query string) bool {
+	return strings.Contains(strings.ToLower(task.Title), query) ||
+		strings.Contains(strings.ToLower(task.Source), query) ||
+		strings.Contains(strings.ToLower(task.Notes), query)
 }

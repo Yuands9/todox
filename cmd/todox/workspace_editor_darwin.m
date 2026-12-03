@@ -23,6 +23,7 @@
 @property NSDictionary *task;
 @property NSArray *projects;
 @property NSTextField *titleField, *source, *due, *scheduleLabel;
+@property NSTextField *slotStart, *slotMinutes;
 @property NSButton *applySchedule, *keepLiteral, *urgent, *aiButton;
 @property NSPopUpButton *repeat, *project, *phase, *category;
 @property NSArray<NSButton *> *repeatWeekdays;
@@ -32,7 +33,8 @@
 @property NSTabView *tabs;
 @property NSMutableArray<NSMutableDictionary *> *steps;
 @property NSMutableArray<NSDictionary *> *files;
-@property NSTableView *stepTable, *fileTable, *reminderTable;
+@property NSTableView *stepTable, *fileTable, *reminderTable, *subtaskTable;
+@property NSArray<NSDictionary *> *subtasks;
 @property NSMutableArray<NSNumber *> *reminderTimes;
 @property NSStackView *stateActions;
 @property NSURL *tempDirectory, *previewDirectory;
@@ -133,6 +135,7 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     self.window.title = [task[@"ID"] longLongValue] ? @"编辑任务" : @"新建任务";
+    if ([task[@"ParentID"] longLongValue]) self.window.title = [task[@"ID"] longLongValue] ? @"编辑子任务" : @"新建子任务";
     self.window.minSize = NSMakeSize(548,510);
     self.window.delegate = self; self.window.releasedWhenClosed = NO; self.window.editor = self;
     TXDropArea *drop = [TXDropArea new];
@@ -175,6 +178,7 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
     NSStackView *steps = [self tab:@"步骤" on:tabs];
     self.stepTable = [self table:@"任务步骤" container:steps height:282];
     [steps addArrangedSubview:TXStack(NO,@[TXButton(@"添加步骤",self,@selector(addStep:)),TXButton(@"移除步骤",self,@selector(removeStep:))])];
+    if ([task[@"ID"] longLongValue] && ![task[@"ProjectFollowUp"] boolValue]) [self buildSubtasks:tabs];
     NSStackView *files = [self tab:@"附件" on:tabs];
     self.fileTable = [self table:@"任务附件" container:files height:282];
     self.fileTable.target = self; self.fileTable.doubleAction = @selector(previewFile:);
@@ -244,8 +248,18 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
         [schedule addArrangedSubview:self.repeatIntervalRow];
         [self repeatChanged:nil];
     }
-    NSStackView *reminders = TXEditorGroup(schedule,followUp ? @"跟进时间" : @"提醒时间",followUp ? 155 : 188);
-    self.reminderTable = [self table:@"提醒时间列表" container:reminders height:91];
+    if (!followUp) {
+        self.slotStart = TXField(TXString(self.task[@"ScheduledAt"]),@"YYYY-MM-DD HH:MM"); self.slotStart.accessibilityLabel = @"时段开始时间";
+        self.slotMinutes = TXField([self.task[@"DurationMinutes"] integerValue] ? [self.task[@"DurationMinutes"] stringValue] : @"",@"分钟");
+        self.slotMinutes.accessibilityLabel = @"时长（分钟）";
+        [self.slotStart.widthAnchor constraintGreaterThanOrEqualToConstant:144].active = YES;
+        [self.slotMinutes.widthAnchor constraintGreaterThanOrEqualToConstant:58].active = YES;
+        NSStackView *slot = TXStack(NO,@[self.slotStart,TXIconButton(@"选择开始时间",@"clock",self,@selector(pickSlot:)),
+            self.slotMinutes,TXLabel(@"分钟"),TXButton(@"清除",self,@selector(clearSlot:))]);
+        [self row:@"安排时段" field:slot in:schedule];
+    }
+    NSStackView *reminders = TXEditorGroup(schedule,followUp ? @"跟进时间" : @"提醒时间",followUp ? 155 : 166);
+    self.reminderTable = [self table:@"提醒时间列表" container:reminders height:followUp ? 91 : 70];
     NSButton *add = TXIconButton(followUp ? @"设置跟进时间" : @"添加提醒",@"plus",self,@selector(addReminder:));
     [reminders addArrangedSubview:add];
     if (!followUp) {
@@ -257,6 +271,44 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
         }
         [reminders addArrangedSubview:TXStack(NO,options)];
     }
+}
+- (void)pickSlot:(id)sender {
+    NSDateFormatter *format = TXFormatter(stamp);
+    NSDate *initial = [format dateFromString:self.slotStart.stringValue];
+    if (!initial && self.due.stringValue.length) initial = [format dateFromString:[self.due.stringValue stringByAppendingString:@" 09:00"]];
+    NSDate *selected = TXPickDate(@"时段开始时间",initial,YES);
+    if (selected) {
+        self.slotStart.stringValue = [format stringFromDate:selected];
+        if (!self.slotMinutes.stringValue.length) self.slotMinutes.stringValue = @"30";
+    }
+}
+- (void)clearSlot:(id)sender { self.slotStart.stringValue = @""; self.slotMinutes.stringValue = @""; }
+- (void)buildSubtasks:(NSTabView *)tabs {
+    NSStackView *body = [self tab:@"子任务" on:tabs];
+    if ([self.task[@"ParentID"] longLongValue]) {
+        NSDictionary *parent = TXCall(@"taskSummary",@{@"id":self.task[@"ParentID"]});
+        if ([parent[@"ID"] longLongValue]) {
+            NSButton *open = TXButton([@"查看父任务 · " stringByAppendingString:TXString(parent[@"Title"])],self,@selector(openParent:));
+            [body addArrangedSubview:open];
+        } else [body addArrangedSubview:TXLabel(@"父任务已移入回收站")];
+        return;
+    }
+    self.subtasks = TXItems(TXCall(@"subtasks",@{@"id":self.task[@"ID"]}));
+    if (self.subtasks.count) {
+        self.subtaskTable = [self table:@"子任务" container:body height:282];
+        self.subtaskTable.target = self; self.subtaskTable.doubleAction = @selector(openSubtask:);
+        [body addArrangedSubview:TXButton(@"编辑所选子任务",self,@selector(openSubtask:))];
+    } else [body addArrangedSubview:TXLabel(@"暂无子任务")];
+    [body addArrangedSubview:TXIconButton(@"添加子任务",@"plus",self,@selector(addSubtask:))];
+}
+- (void)openParent:(id)sender { TXEditTask(@{@"ID":self.task[@"ParentID"],@"section":@"子任务"}); }
+- (void)openSubtask:(id)sender {
+    NSInteger row = self.subtaskTable.selectedRow;
+    if (row >= 0 && row < (NSInteger)self.subtasks.count) TXEditTask(self.subtasks[row]);
+}
+- (void)addSubtask:(id)sender {
+    TXEditTask(@{@"ParentID":self.task[@"ID"],@"ProjectID":self.task[@"ProjectID"] ?: @0,
+        @"ProjectPhaseID":self.task[@"ProjectPhaseID"] ?: @0,@"CategoryID":self.task[@"CategoryID"] ?: @0});
 }
 - (void)pickDue:(id)sender {
     NSDateFormatter *format = TXFormatter(@"yyyy-MM-dd");
@@ -429,10 +481,17 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
 }
 - (void)keepTitle:(id)sender { self.literalTitle = self.titleField.stringValue; [self updateParse]; }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    if ([table.accessibilityLabel isEqual:@"子任务"]) return self.subtasks.count;
     if ([table.accessibilityLabel isEqual:@"提醒时间列表"]) return self.reminderTimes.count;
     return table == self.stepTable ? self.steps.count : self.files.count;
 }
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    if ([table.accessibilityLabel isEqual:@"子任务"]) {
+        NSDictionary *child = self.subtasks[row];
+        NSString *due = TXString(child[@"Due"]);
+        NSString *status = TXStates()[[child[@"State"] integerValue]];
+        return TXLabel([NSString stringWithFormat:@"%@   %@%@",status,TXString(child[@"Title"]),due.length ? [@"   " stringByAppendingString:due] : @""]);
+    }
     if ([table.accessibilityLabel isEqual:@"提醒时间列表"]) {
         NSString *value = [TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:self.reminderTimes[row].doubleValue]];
         NSButton *edit = TXIconButton(value,@"clock",self,@selector(editReminder:));
@@ -631,8 +690,10 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
     for (NSUInteger i = 0; i < self.repeatWeekdays.count; i++) if (self.repeatWeekdays[i].state == NSControlStateValueOn) weekdays |= 1 << i;
     NSString *intervalText = [self.repeatInterval.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     NSInteger interval = [intervalText rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound ? intervalText.integerValue : 0;
+    NSString *minutes = [self.slotMinutes.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] ?: @"";
     return @{@"Title":self.titleField.stringValue,@"Notes":[((NSTextView *)self.notes.documentView).string copy],
         @"Source":self.source.stringValue,@"Due":self.due.stringValue,@"Reminders":[self.reminderTimes copy],
+        @"ScheduledAt":self.slotStart.stringValue ?: @"",@"DurationMinutes":@(minutes.integerValue),@"SlotMinutesText":minutes,
         @"Repeat":@(self.repeat.indexOfSelectedItem),@"RepeatDays":@(weekdays),@"RepeatInterval":@(interval),@"Urgent":TXBool(self.urgent.state==NSControlStateValueOn),
         @"CategoryID":self.category.selectedItem.representedObject ?: @0,
         @"ProjectID":self.project.selectedItem.representedObject ?: @0,@"ProjectPhaseID":self.phase.selectedItem.representedObject ?: @0,
@@ -643,6 +704,11 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
     [self updateParse]; if (self.parsed) [self applyDate:nil];
     NSMutableDictionary *task = [self.task mutableCopy];
     [task addEntriesFromDictionary:[self values]]; [task removeObjectForKey:@"files"];
+    NSString *minutes = task[@"SlotMinutesText"];
+    [task removeObjectForKey:@"SlotMinutesText"];
+    if (minutes.length && ([minutes rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound || minutes.integerValue < 1)) {
+        TXWarn(@"请填写有效的时段分钟数"); return;
+    }
     NSMutableArray *kept = [NSMutableArray new], *paths = [NSMutableArray new];
     for (NSDictionary *f in self.files) {
         if (f[@"path"]) [paths addObject:f[@"path"]]; else [kept addObject:f];

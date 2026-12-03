@@ -19,6 +19,8 @@ type ExternalEvent struct {
 	Time  string
 }
 
+const maxCalendarBytes = 4 << 20
+
 func (store *Store) CalendarFile() (string, error) {
 	var path string
 	err := store.GetJSON("calendar_file", &path)
@@ -35,7 +37,6 @@ func (store *Store) SetCalendarFile(path string) error {
 }
 
 func readCalendar(path string) (*ics.Calendar, error) {
-	const maxCalendarBytes = 4 << 20
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, errors.New("无法打开日历文件，请重新选择 .ics 文件")
@@ -45,7 +46,11 @@ func readCalendar(path string) (*ics.Calendar, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCalendarBytes {
 		return nil, errors.New("请选择不超过 4 MiB 的 .ics 日历文件")
 	}
-	calendar, err := ics.ParseCalendar(io.LimitReader(file, maxCalendarBytes))
+	return parseCalendar(io.LimitReader(file, maxCalendarBytes))
+}
+
+func parseCalendar(reader io.Reader) (*ics.Calendar, error) {
+	calendar, err := ics.ParseCalendar(reader)
 	if err != nil {
 		return nil, errors.New("无法读取 .ics 日历内容")
 	}
@@ -65,6 +70,11 @@ func (store *Store) ExternalEvents(date string, location *time.Location) ([]Exte
 	if err != nil {
 		return nil, err
 	}
+	return eventsOnDay(calendar, day), nil
+}
+
+func eventsOnDay(calendar *ics.Calendar, day time.Time) []ExternalEvent {
+	location := day.Location()
 	next := day.AddDate(0, 0, 1)
 	type occurrence struct {
 		uid string
@@ -143,6 +153,11 @@ func (store *Store) ExternalEvents(date string, location *time.Location) ([]Exte
 			events = append(events, ExternalEvent{Title: title, Time: label})
 		}
 	}
+	sortCalendarEvents(events)
+	return events
+}
+
+func sortCalendarEvents(events []ExternalEvent) {
 	slices.SortStableFunc(events, func(a, b ExternalEvent) int {
 		if (a.Time == "全天") != (b.Time == "全天") {
 			if a.Time == "全天" {
@@ -152,7 +167,6 @@ func (store *Store) ExternalEvents(date string, location *time.Location) ([]Exte
 		}
 		return cmp.Compare(a.Time, b.Time)
 	})
-	return events, nil
 }
 
 func calendarDateIn(date time.Time, location *time.Location) time.Time {

@@ -44,6 +44,11 @@ func (m *model) drawWorkspaceRows(c ui.C, list *workspaceTaskList, tasks []todo.
 	if len(tasks) == 0 {
 		list.state.Key, list.state.Label = nil, nil
 		ui.Column(c).FillWidth().MinHeight(144).Center().Gap(6).Children(func() {
+			if list.filter == "收件箱" && m.hasNoTaskFilters() {
+				ui.Text(c, "收件箱为空").Bold().FontSize(14)
+				ui.Text(c, "只填标题的新任务会出现在这里。").Muted().FontSize(12)
+				return
+			}
 			ui.Text(c, "没有符合条件的待办").Bold().FontSize(14)
 			if len(m.tasks) == 0 {
 				ui.Text(c, "新建任务，或直接拖入文件和截图。").Muted()
@@ -105,6 +110,11 @@ func (m *model) drawWorkspaceRows(c ui.C, list *workspaceTaskList, tasks []todo.
 	}
 }
 
+func (m *model) hasNoTaskFilters() bool {
+	return m.categoryFilter == 0 && m.search == "" && (m.source == "" || m.source == "全部来源") &&
+		m.advancedTaskFilter.ProjectID == 0 && (m.advancedTaskFilter.Due == "" || m.advancedTaskFilter.Due == todo.DueFilters[0])
+}
+
 func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []workspaceRow {
 	rows := make([]workspaceRow, 0, len(tasks)+4)
 	day := now.Format(todo.DateLayout)
@@ -139,10 +149,10 @@ func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []work
 		}
 		return rows
 	}
-	var groups [6][]workspaceRow
+	var groups [7][]workspaceRow
 	for index := range tasks {
 		task := &tasks[index]
-		group := 5
+		group := 6
 		switch {
 		case task.ProjectFollowUp:
 			group = 0
@@ -152,16 +162,46 @@ func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []work
 			group = 2
 		case task.Due == day:
 			group = 3
-		case task.PlannedOn == day:
+		case task.ScheduledDay() == day:
 			group = 4
+		case task.PlannedOn == day:
+			group = 5
 		}
 		groups[group] = append(groups[group], workspaceRow{task: task})
 	}
-	for index, name := range []string{"待跟进", "加急", "已逾期", "今日交付", "计划今天做", "今日开始"} {
+	for index, name := range []string{"待跟进", "加急", "已逾期", "今日交付", "今日时段", "计划今天做", "今日开始"} {
 		if len(groups[index]) > 0 {
 			rows = append(rows, workspaceRow{label: name, count: len(groups[index]), alert: index == 1 || index == 2})
 			rows = append(rows, groups[index]...)
 		}
 	}
 	return rows
+}
+
+func (m *model) todaySuggestions(c ui.C, now time.Time) {
+	suggestions := todo.TodaySuggestions(m.tasks, now)
+	if len(suggestions) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Shrink(0).Gap(5).PadX(8).Radius(8).Border(1, m.theme.Border).Children(func() {
+		if ui.Button(c.Part("toggle"), "今日建议").Icon(calendarIcon).Ghost().Small().Clicked() {
+			m.todaySuggestionsOpen = !m.todaySuggestionsOpen
+		}
+		if !m.todaySuggestionsOpen {
+			return
+		}
+		for _, task := range suggestions {
+			row := c.KeyInt(int(task.ID))
+			ui.Row(row).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(row.Part("title"), task.Title).Grow(1).MinWidth(0).Ellipsis().EllipsisTooltip(true)
+				if ui.Button(row.Part("add"), "加入今天").Outline().Small().Tooltip("加入今天 · " + task.Title).Clicked() {
+					c.After(func() {
+						if m.report(m.store.PlanToday(task.ID, true, now), "已加入今日计划") {
+							m.refreshTask(task.ID)
+						}
+					})
+				}
+			})
+		}
+	})
 }

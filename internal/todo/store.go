@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 7
+const schemaVersion = 8
 const applicationID = 0x54445831
 
 const schema = `
@@ -59,7 +59,14 @@ const taskFieldsV1 = `id,title,notes,source,due,state,stage_id,repeat_rule,serie
 const taskFieldsV2 = taskFieldsV1 + ",urgent"
 const taskFieldsV3 = taskFieldsV2 + ",project_id,project_phase_id,project_follow_up"
 const taskFieldsV6 = taskFieldsV3 + ",category_id"
-const taskFields = taskFieldsV6 + ",repeat_days,repeat_interval,repeat_month_day,planned_on,deleted_at"
+const taskFieldsV7 = taskFieldsV6 + ",repeat_days,repeat_interval,repeat_month_day,planned_on,deleted_at"
+const taskFields = taskFieldsV7 + ",scheduled_at,duration_minutes,parent_id"
+
+const taskTimeBlockSchema = `
+ALTER TABLE tasks ADD COLUMN scheduled_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
+CREATE INDEX task_children ON tasks(parent_id) WHERE parent_id IS NOT NULL;`
 
 const taskPlanningSchema = `
 ALTER TABLE tasks RENAME COLUMN repeat_rule TO legacy_repeat_rule;
@@ -74,8 +81,9 @@ ALTER TABLE tasks ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0;
 `
 
 type Store struct {
-	db  *sql.DB
-	Dir string
+	db       *sql.DB
+	Dir      string
+	calendar calendarCache
 	// SnapshotTempDir is the parent for temporary SQLite copies during backup
 	// and restore. Set it before first use, or leave it empty for the OS default.
 	SnapshotTempDir string
@@ -169,7 +177,12 @@ func (store *Store) init() error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(taskPlanningSchema); err != nil {
+	if version < 7 {
+		if _, err := tx.Exec(taskPlanningSchema); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(taskTimeBlockSchema); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d; PRAGMA application_id=%d`, schemaVersion, applicationID)); err != nil {
@@ -182,16 +195,18 @@ type scanner interface{ Scan(...any) error }
 
 func readTask(row scanner, includeCounts bool) (Task, error) {
 	var task Task
-	var stage, project, phase, category sql.NullInt64
+	var stage, project, phase, category, parent sql.NullInt64
 	fields := []any{&task.ID, &task.Title, &task.Notes, &task.Source, &task.Due, &task.State, &stage, &task.Repeat,
 		&task.SeriesID, &task.Occurrence, &task.CreatedAt, &task.StartedOn, &task.CompletedAt, &task.ReminderAt, &task.Notified, &task.Archived, &task.Urgent,
-		&project, &phase, &task.ProjectFollowUp, &category, &task.RepeatDays, &task.RepeatInterval, &task.repeatMonthDay, &task.PlannedOn, &task.DeletedAt}
+		&project, &phase, &task.ProjectFollowUp, &category, &task.RepeatDays, &task.RepeatInterval, &task.repeatMonthDay, &task.PlannedOn, &task.DeletedAt,
+		&task.ScheduledAt, &task.DurationMinutes, &parent}
 	if includeCounts {
 		fields = append(fields, &task.StepCount, &task.DoneStepCount, &task.AttachmentCount)
 	}
 	err := row.Scan(fields...)
 	task.StageID = stage.Int64
 	task.CategoryID = category.Int64
+	task.ParentID = parent.Int64
 	task.ProjectID, task.ProjectPhaseID = project.Int64, phase.Int64
 	return task, err
 }
@@ -202,8 +217,17 @@ const taskSummaries = `SELECT ` + taskFields + `,
     (SELECT count(*) FROM attachments WHERE task_id=tasks.id)
     FROM tasks`
 
+const taskNotePreviewLength = 240
+
+var taskPreviews = strings.Replace(taskSummaries, ",notes,", fmt.Sprintf(
+	",CASE WHEN length(notes)>%d THEN substr(notes,1,%d)||'…' ELSE notes END,", taskNotePreviewLength, taskNotePreviewLength), 1)
+
 func (store *Store) TaskSummary(id int64) (Task, error) {
 	return readTask(store.db.QueryRow(taskSummaries+` WHERE id=? AND deleted_at=0`, id), true)
+}
+
+func (store *Store) Subtasks(id int64) ([]Task, error) {
+	return store.taskList(taskPreviews+` WHERE parent_id=? AND deleted_at=0 ORDER BY state=2,id`, id)
 }
 
 func (store *Store) Sources() ([]string, error) {
@@ -227,12 +251,27 @@ func (store *Store) Tasks() ([]Task, error) {
 	return store.taskList(taskSummaries + ` WHERE deleted_at=0 ORDER BY created_at DESC, id DESC`)
 }
 
+func (store *Store) TaskPreviews() ([]Task, error) {
+	return store.taskList(taskPreviews + ` WHERE deleted_at=0 ORDER BY created_at DESC, id DESC`)
+}
+
+func (task Task) PreviewNotes() string {
+	count := 0
+	for index := range task.Notes {
+		if count == taskNotePreviewLength {
+			return task.Notes[:index] + "…"
+		}
+		count++
+	}
+	return task.Notes
+}
+
 func (store *Store) TrashedTasks() ([]Task, error) {
 	return store.taskList(taskSummaries + ` WHERE deleted_at>0 ORDER BY deleted_at DESC, id DESC`)
 }
 
-func (store *Store) taskList(query string) ([]Task, error) {
-	rows, err := store.db.Query(query)
+func (store *Store) taskList(query string, args ...any) ([]Task, error) {
+	rows, err := store.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -383,10 +422,19 @@ func (store *Store) save(task Task, now time.Time, editPriority bool) (int64, er
 	}
 	var previous int64
 	if task.ID == 0 {
-		result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,repeat_days,repeat_interval,repeat_month_day,created_at,reminder_at,urgent,project_id,project_phase_id,project_follow_up,category_id)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,0),NULLIF(?,0),?,NULLIF(?,0))`,
+		if task.ParentID != 0 {
+			var valid bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND parent_id IS NULL AND deleted_at=0 AND project_follow_up=0)`, task.ParentID).Scan(&valid); err != nil {
+				return 0, err
+			}
+			if !valid || task.ProjectFollowUp {
+				return 0, errors.New("所选任务无法添加子任务")
+			}
+		}
+		result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,repeat_days,repeat_interval,repeat_month_day,created_at,reminder_at,urgent,project_id,project_phase_id,project_follow_up,category_id,scheduled_at,duration_minutes,parent_id)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,0),NULLIF(?,0),?,NULLIF(?,0),?,?,NULLIF(?,0))`,
 			task.Title, task.Notes, task.Source, task.Due, task.Repeat, task.RepeatDays, task.RepeatInterval, task.repeatMonthDay, now.Unix(), task.ReminderAt, task.Urgent,
-			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp, task.CategoryID)
+			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp, task.CategoryID, task.ScheduledAt, task.DurationMinutes, task.ParentID)
 		if err != nil {
 			return 0, err
 		}
@@ -406,11 +454,11 @@ func (store *Store) save(task Task, now time.Time, editPriority bool) (int64, er
 			repeat_month_day=CASE WHEN repeat_rule=? AND repeat_month_day>0 THEN repeat_month_day ELSE ? END,
 			due=?,repeat_rule=?,repeat_days=?,repeat_interval=?,
 			urgent=CASE WHEN ? THEN ? ELSE urgent END, notified=CASE WHEN reminder_at=? THEN notified ELSE 0 END,reminder_at=?,
-			project_id=NULLIF(?,0),project_phase_id=NULLIF(?,0),project_follow_up=?,category_id=NULLIF(?,0) WHERE id=?`,
+			project_id=NULLIF(?,0),project_phase_id=NULLIF(?,0),project_follow_up=?,category_id=NULLIF(?,0),scheduled_at=?,duration_minutes=? WHERE id=?`,
 			task.Title, task.Notes, task.Source, task.Repeat, task.RepeatDays, task.RepeatInterval,
 			task.Repeat, task.repeatMonthDay,
 			task.Due, task.Repeat, task.RepeatDays, task.RepeatInterval, editPriority, task.Urgent, task.ReminderAt, task.ReminderAt,
-			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp, task.CategoryID, task.ID)
+			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp, task.CategoryID, task.ScheduledAt, task.DurationMinutes, task.ID)
 		if err != nil {
 			return 0, err
 		}
@@ -532,10 +580,15 @@ func nextOccurrence(tx *sql.Tx, task Task, now time.Time) error {
 			return err
 		}
 	}
-	result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,repeat_days,repeat_interval,repeat_month_day,series_id,occurrence,created_at,urgent,project_id,project_phase_id,category_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,0),NULLIF(?,0),NULLIF(?,0)) ON CONFLICT(series_id,occurrence) WHERE series_id <> 0 DO NOTHING`,
+	days := int((next.Unix() - actual.Unix()) / 86400)
+	scheduled := task.ScheduledAt
+	if start, err := time.Parse(TimestampLayout, scheduled); err == nil {
+		scheduled = start.AddDate(0, 0, days).Format(TimestampLayout)
+	}
+	result, err := tx.Exec(`INSERT INTO tasks(title,notes,source,due,repeat_rule,repeat_days,repeat_interval,repeat_month_day,series_id,occurrence,created_at,urgent,project_id,project_phase_id,category_id,scheduled_at,duration_minutes,parent_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,0),NULLIF(?,0),NULLIF(?,0),?,?,NULLIF(?,0)) ON CONFLICT(series_id,occurrence) WHERE series_id <> 0 DO NOTHING`,
 		task.Title, task.Notes, task.Source, nextDate, task.Repeat, task.RepeatDays, task.RepeatInterval, task.repeatMonthDay,
-		series, nextDate, now.Unix(), task.Urgent, task.ProjectID, task.ProjectPhaseID, task.CategoryID)
+		series, nextDate, now.Unix(), task.Urgent, task.ProjectID, task.ProjectPhaseID, task.CategoryID, scheduled, task.DurationMinutes, task.ParentID)
 	if err != nil {
 		return err
 	}
@@ -551,7 +604,6 @@ func nextOccurrence(tx *sql.Tx, task Task, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	days := int((next.Unix() - actual.Unix()) / 86400)
 	for index, at := range times {
 		times[index] = time.Unix(at, 0).In(now.Location()).AddDate(0, 0, days).Unix()
 	}

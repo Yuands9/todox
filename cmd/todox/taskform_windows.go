@@ -34,6 +34,8 @@ type taskForm struct {
 	remindAt, originalReminder             string
 	otherReminders, originalOtherReminders []string
 	repeatInterval                         string
+	slotDuration                           string
+	slotOpen                               bool
 	literalTitle                           string
 	aiText                                 string
 	aiOpen                                 bool
@@ -50,6 +52,7 @@ type taskForm struct {
 func (form *taskForm) dirty() bool {
 	return strings.TrimSpace(form.aiText) != "" || form.task.Title != form.original.Title || form.task.Notes != form.original.Notes ||
 		form.task.Source != form.original.Source || form.task.Due != form.original.Due || form.task.CategoryID != form.original.CategoryID ||
+		form.task.ScheduledAt != form.original.ScheduledAt || form.slotDuration != slotDurationText(form.original.DurationMinutes) ||
 		form.task.Repeat != form.original.Repeat || form.task.RepeatDays != form.original.RepeatDays ||
 		(form.task.Repeat == todo.EveryNDays && form.repeatInterval != strconv.Itoa(form.original.RepeatInterval)) || form.remindAt != form.originalReminder ||
 		!slices.Equal(form.otherReminders, form.originalOtherReminders) ||
@@ -84,6 +87,7 @@ func (m *model) openTask(id int64) bool {
 	original := task
 	original.Steps, original.Attachments = slices.Clone(task.Steps), slices.Clone(task.Attachments)
 	form := &taskForm{task: task, original: original, section: "内容"}
+	form.slotDuration, form.slotOpen = slotDurationText(task.DurationMinutes), task.ScheduledAt != ""
 	if task.RepeatInterval > 0 {
 		form.repeatInterval = strconv.Itoa(task.RepeatInterval)
 	}
@@ -182,15 +186,25 @@ func (m *model) taskView(c ui.C, compact bool) {
 			if task.ID != 0 {
 				title = "编辑任务"
 			}
+			if task.ParentID != 0 {
+				if task.ID == 0 {
+					title = "新建子任务"
+				} else {
+					title = "编辑子任务"
+				}
+			}
 			ui.Text(c, title).Grow(1).Bold().FontSize(18)
 			if taskPrimaryButton(c.Part("save"), "保存任务", checkIcon).Disabled(form.aiRunning != nil).Clicked() {
 				m.saveTask(form)
 			}
 		})
 		if !compact {
-			ui.Row(c.Key("sections")).FillWidth().Gap(4).Children(func() {
-				for _, section := range []string{"内容", "排期", "步骤", "附件", "状态"} {
+			ui.Flow(c.Key("sections")).FillWidth().Gap(4).Children(func() {
+				for _, section := range []string{"内容", "排期", "步骤", "子任务", "附件", "状态"} {
 					if section == "状态" && task.ID == 0 {
+						continue
+					}
+					if section == "子任务" && (task.ID == 0 || task.ProjectFollowUp) {
 						continue
 					}
 					label := section
@@ -235,9 +249,14 @@ func (m *model) taskView(c ui.C, compact bool) {
 			}
 			switch form.section {
 			case "排期":
+				if task.ID == 0 && form.slotOpen {
+					m.taskTextArea(c.Part("title"), form, taskTitleField, "标题", "需要做什么？", 48)
+				}
 				m.taskSchedule(c.Key("schedule"), form)
 			case "步骤":
 				m.formSection(c.Key("steps"), "任务步骤", func() { m.stepsView(c, form) })
+			case "子任务":
+				m.subtasksView(c.Part("subtasks"), form)
 			case "附件":
 				m.formSection(c.Key("attachments"), "任务附件", func() {
 					m.attachmentUpload(c.Part("upload"), form)
@@ -372,6 +391,15 @@ func (m *model) saveTask(form *taskForm) {
 	if task.Repeat == todo.EveryNDays {
 		task.RepeatInterval, _ = strconv.Atoi(strings.TrimSpace(form.repeatInterval))
 	}
+	task.DurationMinutes = 0
+	if duration := strings.TrimSpace(form.slotDuration); duration != "" {
+		minutes, err := strconv.Atoi(duration)
+		if err != nil || minutes < 1 {
+			m.fail(errors.New("请填写有效的时段分钟数"))
+			return
+		}
+		task.DurationMinutes = minutes
+	}
 	reminder := form.remindAt
 	if entry, ok := form.quickEntry(now); ok {
 		applyQuickEntry(&task, &reminder, entry)
@@ -473,6 +501,68 @@ func (m *model) stepsView(c ui.C, form *taskForm) {
 	if ui.Button(c, "添加步骤").Outline().Small().Clicked() {
 		form.task.Steps = append(form.task.Steps, todo.Step{Position: unsavedStepPosition})
 	}
+}
+
+func (m *model) subtasksView(c ui.C, form *taskForm) {
+	task := form.task
+	if task.ProjectFollowUp {
+		return
+	}
+	if task.ParentID != 0 {
+		for _, parent := range m.tasks {
+			if parent.ID == task.ParentID {
+				if ui.Button(c, "查看父任务 · "+parent.Title).Ghost().Small().Clicked() {
+					c.After(func() {
+						if m.openTask(parent.ID) {
+							m.draft.section = "子任务"
+						}
+					})
+				}
+				return
+			}
+		}
+		ui.Text(c, "父任务已移入回收站").Muted()
+		return
+	}
+	if task.ID == 0 {
+		return
+	}
+	m.formSection(c, "子任务", func() {
+		found := false
+		for _, child := range m.tasks {
+			if child.ParentID != task.ID {
+				continue
+			}
+			found = true
+			row := c.KeyInt(int(child.ID))
+			ui.Row(row).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				m.taskStateBadge(row.Part("state"), child.State)
+				if ui.Button(row.Part("open"), child.Title).Ghost().Small().Grow(1).MinWidth(0).Clicked() {
+					c.After(func() { m.openTask(child.ID) })
+				}
+				if child.Due != "" {
+					ui.Text(row.Part("due"), child.Due).Muted().FontSize(12)
+				}
+			})
+		}
+		if !found {
+			ui.Text(c, "暂无子任务").Muted().FontSize(12)
+		}
+		if ui.Button(c.Part("add"), "添加子任务").Icon(addIcon).Outline().Small().Clicked() {
+			c.After(func() {
+				if form.dirty() {
+					m.fail(errors.New("请先保存当前任务的修改"))
+					return
+				}
+				m.dismissDraft()
+				m.newTask()
+				if m.draft != nil {
+					child := todo.Task{ParentID: task.ID, ProjectID: task.ProjectID, ProjectPhaseID: task.ProjectPhaseID, CategoryID: task.CategoryID}
+					m.draft.task, m.draft.original = child, child
+				}
+			})
+		}
+	})
 }
 
 func (m *model) chooseAttachments(form *taskForm) {
@@ -619,13 +709,25 @@ func (m *model) pasteTaskAttachments(form *taskForm) bool {
 	return true
 }
 
-func (m *model) handlePasteShortcut(compact bool, event gfx.KeyEvent) gfx.EventResult {
+func (m *model) handleWorkspaceShortcut(compact bool, event gfx.KeyEvent) gfx.EventResult {
 	if result := m.recordShortcut(event); result.Handled {
 		return result
 	}
-	if event.Modifiers != gfx.ModifierControl || !strings.EqualFold(event.Text, "v") ||
+	if event.Modifiers != gfx.ModifierControl ||
 		m.restoring || m.settingsDraft != nil || m.quick != nil || m.confirmDiscard || m.confirmDelete ||
 		m.draft != nil && (m.draft.aiSetup || m.draft.imageViewer != nil) {
+		return gfx.EventResult{}
+	}
+	if m.draft == nil && strings.EqualFold(event.Text, "f") {
+		m.focusTaskSearch = true
+		if compact {
+			m.panelSearchOpen = true
+		} else if m.tab == "项目" || m.filter == "回收站" {
+			m.tab, m.filter = "列表", "全部"
+		}
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if !strings.EqualFold(event.Text, "v") {
 		return gfx.EventResult{}
 	}
 	if m.draft == nil {

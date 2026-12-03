@@ -109,7 +109,7 @@ static inline void TXRememberFilters(NSSearchField *search, NSPopUpButton *categ
         @"source":source.selectedItem.representedObject ?: @""};
 }
 static inline NSPopUpButton *TXCategoryPopup(id target, SEL action) {
-    NSPopUpButton *pop = TXPopup(@[@"今日",@"全部",@"未开始",@"进行中",@"已完成",@"已搁置",@"归档"],target,action);
+    NSPopUpButton *pop = TXPopup(@[@"今日",@"全部",@"未开始",@"进行中",@"已完成",@"已搁置",@"归档",@"收件箱"],target,action);
     [pop selectItemWithTitle:TXListFilters[@"category"] ?: @"全部"];
     pop.accessibilityLabel = @"任务状态";
     return pop;
@@ -126,13 +126,29 @@ static inline void TXLoadSources(NSPopUpButton *popup) {
     }
     popup.toolTip = popup.titleOfSelectedItem;
 }
+static inline NSString *TXScheduledDay(NSDictionary *task) {
+    NSString *start = TXString(task[@"ScheduledAt"]);
+    return start.length >= 16 ? [start substringToIndex:10] : @"";
+}
+
+static inline NSString *TXTimeBlock(NSDictionary *task) {
+    NSString *start = TXString(task[@"ScheduledAt"]);
+    if (start.length < 16) return @"";
+    NSString *clock = [start substringFromIndex:11];
+    NSInteger end = [clock substringToIndex:2].integerValue * 60 + [clock substringFromIndex:3].integerValue + [task[@"DurationMinutes"] integerValue];
+    return [NSString stringWithFormat:@"%@–%02ld:%02ld",clock,(long)(end/60),(long)(end%60)];
+}
+
 static inline BOOL TXMatchesStatusFilter(NSDictionary *task, NSInteger category, NSString *today) {
     NSInteger state = [task[@"State"] integerValue];
     if ([task[@"Archived"] boolValue] || category == 6) return [task[@"Archived"] boolValue] && category == 6;
+    if (category == 7) return state == 0 && ![task[@"DeletedAt"] longLongValue] && ![task[@"ProjectFollowUp"] boolValue] &&
+        ![task[@"ProjectID"] longLongValue] && ![task[@"CategoryID"] longLongValue] && ![task[@"ParentID"] longLongValue] &&
+        !TXString(task[@"Due"]).length && !TXString(task[@"PlannedOn"]).length && !TXString(task[@"ScheduledAt"]).length;
     if (category != 0) return category == 1 || category == state + 2;
     if (state == 2 || state == 3) return NO;
     if ([task[@"ProjectFollowUp"] boolValue]) return [task[@"ReminderAt"] doubleValue] > 0 && [task[@"ReminderAt"] doubleValue] <= NSDate.date.timeIntervalSince1970;
-    return [task[@"PlannedOn"] isEqual:today] || (TXString(task[@"Due"]).length && [task[@"Due"] compare:today] != NSOrderedDescending) ||
+    return [task[@"PlannedOn"] isEqual:today] || [TXScheduledDay(task) isEqual:today] || (TXString(task[@"Due"]).length && [task[@"Due"] compare:today] != NSOrderedDescending) ||
         (state == 1 && [task[@"StartedOn"] isEqual:today]);
 }
 

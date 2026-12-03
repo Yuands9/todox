@@ -12,6 +12,7 @@ import "C"
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -272,7 +273,7 @@ type request struct {
 	State                                                                      todo.State
 	Position                                                                   int
 	Done, Archived, Urgent, Planned, ShiftReminders                            bool
-	Hidden                                                                     bool
+	Hidden, Refresh                                                            bool
 	X, Y                                                                       float64
 	Query, Date, FromDate, Reason, Notes, Path, SourcePath, Text, Key, Headers string
 	Profile                                                                    *todo.AIProfile
@@ -330,7 +331,7 @@ func (r request) execute(op string) (any, error) {
 	case "restore", "sync":
 		dataChanges.Lock()
 		defer dataChanges.Unlock()
-	case "saveTask", "saveStages", "saveCategory", "deleteCategory", "moveCategory", "setCategoryHidden", "state", "urgent", "archive", "delete", "restoreTask", "purgeTask", "planToday", "skipOccurrence", "schedule", "taskBatch", "saveTaskFilter", "removeTaskFilter", "setCalendarFile", "step", "nextStep", "reminder", "notified", "saveProject", "savePhase", "completePhase", "reopenPhase", "noteProject", "saveSettings", "saveBallPosition", "compactStorage", "backup":
+	case "saveTask", "saveStages", "saveCategory", "deleteCategory", "moveCategory", "setCategoryHidden", "state", "urgent", "archive", "delete", "restoreTask", "purgeTask", "planToday", "skipOccurrence", "schedule", "taskBatch", "saveTaskFilter", "removeTaskFilter", "setCalendarFile", "setCalendarSubscription", "step", "nextStep", "reminder", "notified", "saveProject", "savePhase", "completePhase", "reopenPhase", "noteProject", "saveSettings", "saveBallPosition", "compactStorage", "backup":
 		if !dataChanges.TryRLock() {
 			return nil, errors.New("备份恢复中，请在恢复完成后重试")
 		}
@@ -358,17 +359,26 @@ func (r request) execute(op string) (any, error) {
 	case "sources":
 		return db.Sources()
 	case "tasks":
-		tasks, err := db.Tasks()
+		query := strings.ToLower(strings.TrimSpace(r.Query))
+		var tasks []todo.Task
+		var err error
+		if query == "" {
+			tasks, err = db.TaskPreviews()
+		} else {
+			tasks, err = db.Tasks()
+		}
 		if err != nil {
 			return nil, err
 		}
 		tasks = slices.DeleteFunc(tasks, func(task todo.Task) bool { return !r.View.Matches(task, now) })
-		query := strings.ToLower(strings.TrimSpace(r.Query))
 		if query != "" {
 			phoneticQuery := strings.Join(strings.Fields(query), "")
 			tasks = slices.DeleteFunc(tasks, func(t todo.Task) bool {
-				return !strings.Contains(strings.ToLower(t.Title+"\n"+t.Source+"\n"+t.Notes), query) && !strings.Contains(taskPhonetics(t), phoneticQuery)
+				return !matchesTaskText(t, query) && !strings.Contains(taskPhonetics(t), phoneticQuery)
 			})
+			for index := range tasks {
+				tasks[index].Notes = tasks[index].PreviewNotes()
+			}
 		}
 		s, err := db.SettingsWithDefaults(defaults())
 		if err != nil {
@@ -380,12 +390,30 @@ func (r request) execute(op string) (any, error) {
 		return append([]todo.Task{}, tasks...), nil
 	case "task":
 		return db.Task(r.ID)
+	case "subtasks":
+		return db.Subtasks(r.ID)
+	case "taskSummary":
+		task, err := db.TaskSummary(r.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string]any{}, nil
+		}
+		return task, err
+	case "todaySuggestions":
+		tasks, err := db.TaskPreviews()
+		if err != nil {
+			return nil, err
+		}
+		return todo.TodaySuggestions(tasks, now), nil
 	case "calendarFile":
 		return db.CalendarFile()
 	case "setCalendarFile":
 		return nil, db.SetCalendarFile(r.Path)
-	case "externalEvents":
-		return db.ExternalEvents(r.Date, now.Location())
+	case "calendarSubscription":
+		return db.CalendarSubscription()
+	case "setCalendarSubscription":
+		return nil, db.SetCalendarSubscription(r.Text)
+	case "calendarAgenda":
+		return db.CalendarAgenda(macContext, r.Date, now.Location(), r.Refresh), nil
 	case "saveTask":
 		var total int64
 		for _, a := range r.Task.Attachments {

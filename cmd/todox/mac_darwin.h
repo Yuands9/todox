@@ -10,6 +10,7 @@ char *TXReplacementDirectory(const char *parent, char **message);
 static inline NSNumber *TXBool(BOOL value) { return [NSNumber numberWithBool:value]; }
 id TXCall(NSString *op, NSDictionary *args);
 void TXShowWorkspace(void);
+void TXFocusTaskSearch(void);
 void TXNewProject(void);
 void TXRefreshWorkspace(void);
 void TXHideWorkspace(void);

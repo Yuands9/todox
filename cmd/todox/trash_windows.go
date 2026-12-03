@@ -38,7 +38,7 @@ func (m *model) trashList(c ui.C) {
 							m.lastTrashedTask = 0
 						}
 						m.purgeTaskID = 0
-						m.reloadTrash()
+						m.reload()
 					}
 				}, func() { m.purgeTaskID = 0 })
 				continue

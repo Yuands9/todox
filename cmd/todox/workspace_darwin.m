@@ -84,11 +84,16 @@ static NSString *const taskPasteboard = @"org.todox.schedule-task";
 @property BOOL sidebarCollapsed;
 @property BOOL showingTrash;
 @property BOOL calendarWeek;
+@property BOOL suggestionsOpen, calendarLoading, calendarForceRefresh;
+@property NSUInteger calendarGeneration;
+@property NSString *agendaDay;
+@property NSDate *agendaTime;
+@property NSDictionary *agenda;
 @property BOOL advancedFilterOpen;
 @property NSDictionary *advancedFilter;
 @property NSArray *savedTaskFilters;
+@property NSArray *filterProjects;
 @property NSPopUpButton *filterProject, *filterDue;
-@property NSTextField *filterName;
 @property NSDictionary *settings;
 @property TXRows *primary;
 @property NSArray<TXRows *> *boards;
@@ -143,7 +148,7 @@ static NSWindow *workbenchWindow;
     self.search.accessibilityLabel = @"搜索待办";
     self.search.toolTip = @"搜索标题、备注、来源或拼音";
     self.search.stringValue = TXListFilters[@"query"] ?: @"";
-    self.filter = TXCategoryPopup(self,@selector(rebuild:));
+    self.filter = TXCategoryPopup(self,@selector(changeStatusFilter:));
     self.filter.controlSize = NSControlSizeLarge;
     self.source = TXPopup(@[],self,@selector(rebuild:));
     self.filters = TXStack(NO,@[self.filter,self.search,self.source]);
@@ -174,14 +179,15 @@ static NSWindow *workbenchWindow;
 - (void)settings:(id)sender { TXShowSettings(); }
 - (void)tabChanged:(id)sender { [self refresh]; }
 - (void)controlTextDidChange:(NSNotification *)n {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
-    [self performSelector:@selector(refresh) withObject:nil afterDelay:0.13];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshTaskResults) object:nil];
+    [self performSelector:@selector(refreshTaskResults) withObject:nil afterDelay:0.13];
 }
 - (void)changed:(NSNotification *)note {
     if (note.object && ![note.object isKindOfClass:NSString.class]) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
     if ([note.object isEqual:@"restore"]) {
         self.lastSchedule = nil;
+        self.agendaDay = nil; self.agenda = nil; self.calendarGeneration++;
         self.projectID = nil;
         self.projectTab = 0;
         self.eventPages = [NSMutableArray arrayWithObject:@0];
@@ -192,6 +198,7 @@ static NSWindow *workbenchWindow;
 }
 - (void)clockChanged:(NSNotification *)note {
     self.dayFormat = TXFormatter(@"yyyy-MM-dd");
+    self.agendaDay = nil; self.agenda = nil; self.calendarGeneration++;
     [self changed:nil];
 }
 - (void)windowWillClose:(NSNotification *)n {
@@ -205,15 +212,20 @@ static NSWindow *workbenchWindow;
     bench = nil;
 }
 - (void)refresh {
-    self.today = [self.dayFormat stringFromDate:NSDate.date];
-    self.tasks = TXItems(TXCall(@"tasks",@{@"query":self.tabs.selectedSegment == 4 ? @"" : self.search.stringValue,
-        @"view":self.tabs.selectedSegment == 0 ? self.advancedFilter ?: @{} : @{}}));
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshTaskResults) object:nil];
     self.savedTaskFilters = TXItems(TXCall(@"taskFilters",@{}));
     self.stages = TXItems(TXCall(@"stages",@{})); self.settings = TXCall(@"settings",@{});
     self.categories = TXItems(TXCall(@"categories",@{}));
     if (!TXFindCategory(self.categories,self.categoryFilter)) self.categoryFilter = @0;
     if (self.tabs.selectedSegment == 4) self.projects = TXItems(TXCall(@"projects",@{})); else self.projects = @[];
+    self.filterProjects = self.tabs.selectedSegment == 0 && self.advancedFilterOpen ? TXItems(TXCall(@"projects",@{})) : @[];
     TXLoadSources(self.source);
+    [self refreshTaskResults];
+}
+- (void)refreshTaskResults {
+    self.today = [self.dayFormat stringFromDate:NSDate.date];
+    self.tasks = TXItems(TXCall(@"tasks",@{@"query":self.tabs.selectedSegment == 4 ? @"" : self.search.stringValue,
+        @"view":self.tabs.selectedSegment == 0 ? self.advancedFilter ?: @{} : @{}}));
     [self rebuild:nil];
 }
 - (BOOL)visible:(NSDictionary *)t {
@@ -264,7 +276,7 @@ static NSWindow *workbenchWindow;
 - (NSArray *)grouped:(NSArray *)tasks {
     BOOL history = self.tabs.selectedSegment == 3;
     if (!history && self.filter.indexOfSelectedItem != 0) return tasks;
-    NSArray *names = @[@"待跟进",@"加急",@"已逾期",@"今日交付",@"计划今天做",@"今日开始"];
+    NSArray *names = @[@"待跟进",@"加急",@"已逾期",@"今日交付",@"今日时段",@"计划今天做",@"今日开始"];
     NSMutableDictionary<NSString *,NSMutableArray *> *groups = [NSMutableDictionary new];
     for (NSDictionary *task in tasks) {
         NSString *key;
@@ -273,7 +285,8 @@ static NSWindow *workbenchWindow;
         else if ([task[@"Urgent"] boolValue]) key = names[1];
         else if (TXString(task[@"Due"]).length && [task[@"Due"] compare:self.today] == NSOrderedAscending) key = names[2];
         else if ([task[@"Due"] isEqual:self.today]) key = names[3];
-        else if ([task[@"PlannedOn"] isEqual:self.today]) key = names[4]; else key = names[5];
+        else if ([TXScheduledDay(task) isEqual:self.today]) key = names[4];
+        else if ([task[@"PlannedOn"] isEqual:self.today]) key = names[5]; else key = names[6];
         if (!groups[key]) groups[key] = [NSMutableArray new]; [groups[key] addObject:task];
     }
     if (history) names = [[[groups.allKeys sortedArrayUsingSelector:@selector(compare:)] reverseObjectEnumerator] allObjects];
@@ -293,6 +306,21 @@ static NSWindow *workbenchWindow;
     self.categoryFilter = @(sender.tag);
     [self rebuild:nil];
 }
+- (void)changeStatusFilter:(id)sender {
+    if ([self.filter.titleOfSelectedItem isEqual:@"收件箱"]) {
+        self.categoryFilter = @0;
+        self.advancedFilter = nil;
+        [self refreshTaskResults];
+        return;
+    }
+    [self rebuild:nil];
+}
+- (void)chooseInbox:(id)sender {
+    [self.filter selectItemWithTitle:@"收件箱"];
+    self.tabs.selectedSegment = 0;
+    self.showingTrash = NO;
+    [self changeStatusFilter:nil];
+}
 - (NSView *)categorySidebar {
     BOOL collapsed = self.sidebarCollapsed;
     NSBox *panel = [NSBox new]; panel.boxType = NSBoxCustom; panel.cornerRadius = 10;
@@ -300,6 +328,9 @@ static NSWindow *workbenchWindow;
     panel.contentViewMargins = NSZeroSize;
     NSStackView *stack = TXStack(YES,@[]); stack.alignment = NSLayoutAttributeCenterX;
     TXFill(panel.contentView,stack,7);
+    NSButton *inbox = collapsed ? TXIconButton(@"收件箱",@"tray",self,@selector(chooseInbox:)) : TXButton(@"收件箱",self,@selector(chooseInbox:));
+    inbox.contentTintColor = [self.filter.titleOfSelectedItem isEqual:@"收件箱"] ? NSColor.controlAccentColor : NSColor.labelColor;
+    TXWide(stack,inbox);
     if (!collapsed) [stack addArrangedSubview:TXLabel(@"分类")];
     NSScrollView *scroll = [NSScrollView new]; scroll.hasVerticalScroller = YES; scroll.drawsBackground = NO;
     NSStackView *rows = TXStack(YES,@[]); rows.spacing = 5; rows.translatesAutoresizingMaskIntoConstraints = NO;
@@ -352,16 +383,28 @@ static NSWindow *workbenchWindow;
     [self.filter selectItemWithTitle:self.advancedFilter[@"Status"] ?: @"全部"];
     [self.tabs setSelectedSegment:0]; self.showingTrash = NO; [self refresh];
 }
-- (void)toggleAdvancedFilter:(id)sender { self.advancedFilterOpen = !self.advancedFilterOpen; [self rebuild:nil]; }
+- (void)toggleAdvancedFilter:(id)sender {
+    self.advancedFilterOpen = !self.advancedFilterOpen;
+    if (self.advancedFilterOpen) self.filterProjects = TXItems(TXCall(@"projects",@{}));
+    else self.filterProjects = @[];
+    [self rebuild:nil];
+}
 - (NSDictionary *)chosenTaskFilter {
-    return @{@"Name":self.filterName.stringValue ?: @"",@"Status":self.filter.titleOfSelectedItem ?: @"全部",
+    return @{@"Name":self.advancedFilter[@"Name"] ?: @"",@"Status":self.filter.titleOfSelectedItem ?: @"全部",
         @"ProjectID":self.filterProject.selectedItem.representedObject ?: @0,@"CategoryID":self.categoryFilter ?: @0,
         @"Due":self.filterDue.titleOfSelectedItem ?: @"全部日期"};
 }
-- (void)applyTaskFilter:(id)sender { self.advancedFilter = [self chosenTaskFilter]; [self refresh]; }
-- (void)clearTaskFilter:(id)sender { self.advancedFilter = nil; [self refresh]; }
+- (void)applyTaskFilter:(id)sender { self.advancedFilter = [self chosenTaskFilter]; [self refreshTaskResults]; }
+- (void)clearTaskFilter:(id)sender { self.advancedFilter = nil; [self refreshTaskResults]; }
 - (void)saveTaskFilter:(id)sender {
-    NSDictionary *filter = [self chosenTaskFilter];
+    NSAlert *alert = [NSAlert new]; alert.messageText = @"保存为常用筛选";
+    NSTextField *name = TXField(self.advancedFilter[@"Name"],@"例如 本周交付");
+    name.frame = NSMakeRect(0,0,220,24); alert.accessoryView = name;
+    [alert addButtonWithTitle:@"保存到侧栏"]; [alert addButtonWithTitle:@"取消"];
+    [alert.window setInitialFirstResponder:name];
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    NSMutableDictionary *filter = [[self chosenTaskFilter] mutableCopy];
+    filter[@"Name"] = [name.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (TXCall(@"saveTaskFilter",@{@"view":filter})) { self.advancedFilter = filter; [self refresh]; }
 }
 - (void)removeTaskFilter:(id)sender {
@@ -369,13 +412,12 @@ static NSWindow *workbenchWindow;
 }
 - (NSView *)advancedFilterControls {
     self.filterProject = TXPopup(@[],self,@selector(applyTaskFilter:)); TXItem(self.filterProject,@"全部项目",@0);
-    for (NSDictionary *p in TXItems(TXCall(@"projects",@{}))) TXItem(self.filterProject,p[@"Name"],p[@"ID"]);
+    for (NSDictionary *p in self.filterProjects) TXItem(self.filterProject,p[@"Name"],p[@"ID"]);
     TXSelect(self.filterProject,self.advancedFilter[@"ProjectID"] ?: @0);
     self.filterDue = TXPopup(@[@"全部日期",@"未来 7 天",@"已逾期",@"无交付日期"],self,@selector(applyTaskFilter:));
     [self.filterDue selectItemWithTitle:self.advancedFilter[@"Due"] ?: @"全部日期"];
-    self.filterName = TXField(self.advancedFilter[@"Name"],@"筛选名称");
-    NSMutableArray *buttons = [NSMutableArray arrayWithArray:@[self.filterProject,self.filterDue,self.filterName,
-        TXButton(@"保存筛选",self,@selector(saveTaskFilter:)),TXButton(@"清除",self,@selector(clearTaskFilter:))]];
+    NSMutableArray *buttons = [NSMutableArray arrayWithArray:@[self.filterProject,self.filterDue,
+        TXButton(@"保存为常用筛选…",self,@selector(saveTaskFilter:)),TXButton(@"重置",self,@selector(clearTaskFilter:))]];
     for (NSDictionary *saved in self.savedTaskFilters) if ([saved[@"Name"] isEqual:self.advancedFilter[@"Name"]]) {
         [buttons addObject:TXButton(@"删除筛选",self,@selector(removeTaskFilter:))]; break;
     }
@@ -412,6 +454,13 @@ static NSWindow *workbenchWindow;
     if (tab == 1) [self showBoard:tasks in:content];
     else if (tab == 2) [self showCalendar:tasks in:content];
     else {
+        if (tab == 0 && !tasks.count && [self.filter.titleOfSelectedItem isEqual:@"收件箱"] && !self.search.stringValue.length &&
+            ![self.source.selectedItem.representedObject length] && !self.categoryFilter.longLongValue && !self.advancedFilter.count) {
+            [content addArrangedSubview:TXLabel(@"收件箱为空。只填标题的新任务会出现在这里。")];
+        }
+        if (tab == 0 && self.filter.indexOfSelectedItem == 0 && !self.categoryFilter.longLongValue && !self.search.stringValue.length &&
+            ![self.source.selectedItem.representedObject length] && ![self.advancedFilter[@"ProjectID"] longLongValue] &&
+            (!TXString(self.advancedFilter[@"Due"]).length || [self.advancedFilter[@"Due"] isEqual:@"全部日期"])) [self showSuggestions:content];
         NSArray *cols = [self columns];
         if (tab == 3) cols = [cols arrayByAddingObject:@[@"Completed",@"完成时间",@125]];
         TXWide(content,[self table:[self grouped:tasks] columns:cols task:YES]);
@@ -419,10 +468,25 @@ static NSWindow *workbenchWindow;
     }
     NSButton *actions = TXButton(@"任务操作 ▾",self,@selector(actions:));
     NSMutableArray *footer = [NSMutableArray arrayWithArray:@[actions,TXLabel([NSString stringWithFormat:@"%lu 项任务",(unsigned long)tasks.count])]];
-    if (tab == 0) [footer addObjectsFromArray:@[TXButton(@"筛选",self,@selector(toggleAdvancedFilter:)),
+    if (tab == 0) [footer addObjectsFromArray:@[TXButton(@"更多筛选",self,@selector(toggleAdvancedFilter:)),
         TXButton(@"批量操作 ▾",self,@selector(batchTaskMenu:)),TXButton(@"回收站",self,@selector(toggleTrash:))]];
     [content addArrangedSubview:TXStack(NO,footer)];
 }
+- (void)showSuggestions:(NSStackView *)content {
+    [content addArrangedSubview:TXButton(self.suggestionsOpen ? @"收起今日建议" : @"今日建议",self,@selector(toggleSuggestions:))];
+    if (!self.suggestionsOpen) return;
+    NSArray *tasks = TXItems(TXCall(@"todaySuggestions",@{}));
+    if (!tasks.count) [content addArrangedSubview:TXLabel(@"暂无建议")];
+    for (NSDictionary *task in tasks) {
+        NSTextField *title = TXLabel(TXString(task[@"Title"])); title.lineBreakMode = NSLineBreakByTruncatingTail;
+        [title setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSButton *add = TXButton(@"加入今天",self,@selector(addSuggestion:));
+        add.identifier = [task[@"ID"] stringValue];
+        TXWide(content,TXStack(NO,@[title,add]));
+    }
+}
+- (void)toggleSuggestions:(id)sender { self.suggestionsOpen = !self.suggestionsOpen; [self rebuild:nil]; }
+- (void)addSuggestion:(NSButton *)sender { TXCall(@"planToday",@{@"id":@(sender.identifier.longLongValue),@"planned":@YES}); }
 - (void)batchTaskMenu:(NSButton *)button {
     NSMutableArray *ids = [NSMutableArray new];
     [self.primary.selectedRowIndexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
@@ -518,10 +582,21 @@ static NSWindow *workbenchWindow;
     NSMutableDictionary *counts = [NSMutableDictionary new];
     NSMutableArray *selected = [NSMutableArray new], *queue = [NSMutableArray new];
     for (NSDictionary *t in tasks) {
-        NSString *due = TXString(t[@"Due"]); counts[due] = @([counts[due] integerValue]+1);
-        if ([due isEqual:self.day]) [selected addObject:t];
+        NSString *due = TXString(t[@"Due"]), *slot = TXScheduledDay(t);
+        if (due.length) counts[due] = @([counts[due] integerValue]+1);
+        if (slot.length && ![slot isEqual:due]) counts[slot] = @([counts[slot] integerValue]+1);
+        if ([due isEqual:self.day] || [slot isEqual:self.day]) {
+            NSMutableDictionary *row = [t mutableCopy];
+            row[@"TimeBlock"] = [slot isEqual:self.day] ? TXTimeBlock(t) : @"";
+            [selected addObject:row];
+        }
         if (![t[@"Archived"] boolValue] && ![t[@"ProjectFollowUp"] boolValue] && [t[@"State"] integerValue] != 2) [queue addObject:t];
     }
+    [selected sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSString *leftTime = a[@"TimeBlock"], *rightTime = b[@"TimeBlock"];
+        if ((leftTime.length == 0) != (rightTime.length == 0)) return leftTime.length ? NSOrderedAscending : NSOrderedDescending;
+        return [leftTime compare:rightTime];
+    }];
     __weak TXWorkbench *weak = self;
     for (int w=0;w<(self.calendarWeek ? 1 : 6);w++) {
         NSStackView *row = TXStack(NO,@[]); row.distribution = NSStackViewDistributionFillEqually;
@@ -541,21 +616,32 @@ static NSWindow *workbenchWindow;
         TXWide(left,row);
         [row.heightAnchor constraintEqualToConstant:34].active = YES;
     }
-    [left addArrangedSubview:TXLabel([self.day stringByAppendingString:@" 的待办"])];
-    TXWide(left,[self table:selected columns:@[@[@"Title",@"任务",@240],@[@"Status",@"状态",@120]] task:YES]);
+    [left addArrangedSubview:TXStack(NO,@[TXLabel([self.day stringByAppendingString:@" 的待办"]),
+        TXButton(@"新增时段任务",self,@selector(newSlotTask:))])];
+    TXWide(left,[self table:selected columns:@[@[@"TimeBlock",@"时段",@96],@[@"Title",@"任务",@195],@[@"Status",@"状态",@104]] task:YES]);
     TXRows *dayTasks = self.primary;
     NSString *calendarFile = TXCall(@"calendarFile",@{}) ?: @"";
-    NSMutableArray *calendarActions = [NSMutableArray arrayWithArray:@[TXLabel(@"外部日历"),TXButton(@"选择 .ics 文件…",self,@selector(pickCalendarFile:))]];
-    if (calendarFile.length) {
-        [calendarActions addObject:TXButton(@"重新读取",self,@selector(rebuild:))];
-        [calendarActions addObject:TXButton(@"移除",self,@selector(removeCalendarFile:))];
-    }
+    NSString *subscription = TXCall(@"calendarSubscription",@{}) ?: @"";
+    NSMutableArray *calendarActions = [NSMutableArray arrayWithArray:@[TXButton(@"选择 .ics 文件…",self,@selector(pickCalendarFile:)),
+        TXButton(subscription.length ? @"编辑订阅…" : @"订阅日历…",self,@selector(editCalendarSubscription:))]];
+    [left addArrangedSubview:TXLabel(@"外部日历")];
+    if (calendarFile.length || subscription.length) [calendarActions addObject:TXButton(@"重新读取",self,@selector(reloadCalendar:))];
     [left addArrangedSubview:TXStack(NO,calendarActions)];
     if (calendarFile.length) {
-        [left addArrangedSubview:TXLabel([calendarFile.lastPathComponent stringByAppendingString:@" · 只读"])];
-        NSArray *events = TXItems(TXCall(@"externalEvents",@{@"date":self.day}));
-        if (events.count) TXWide(left,[self table:events columns:@[@[@"Time",@"时间",@74],@[@"Title",@"日程",@240]] task:NO]);
-        else [left addArrangedSubview:TXLabel(@"当天没有外部日程")];
+        [left addArrangedSubview:TXStack(NO,@[TXLabel([calendarFile.lastPathComponent stringByAppendingString:@" · 只读"]),
+            TXButton(@"移除文件",self,@selector(removeCalendarFile:))])];
+    }
+    if (subscription.length) [left addArrangedSubview:TXLabel(@"订阅日历 · 只读")];
+    if (calendarFile.length || subscription.length) {
+        if (![self.agendaDay isEqual:self.day] || self.agendaTime.timeIntervalSinceNow < -1800) [self loadCalendarAgenda];
+        if (![self.agendaDay isEqual:self.day]) [left addArrangedSubview:TXLabel(@"正在读取外部日程…")];
+        else {
+            NSArray *events = TXItems(self.agenda[@"Events"]);
+            NSString *problem = TXString(self.agenda[@"Problem"]);
+            if (problem.length) [left addArrangedSubview:TXLabel(problem)];
+            if (events.count) TXWide(left,[self table:events columns:@[@[@"Time",@"时间",@74],@[@"Title",@"日程",@240]] task:NO]);
+            else if (!problem.length) [left addArrangedSubview:TXLabel(@"当天没有外部日程")];
+        }
     }
     NSTextField *queueHint = TXLabel(queue.count ? @"拖到日期，或先选任务再点日期" : @"暂无可排期的任务");
     queueHint.textColor = NSColor.secondaryLabelColor;
@@ -564,11 +650,53 @@ static NSWindow *workbenchWindow;
     self.primary.draggableTasks = YES;
     [self.primary setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES]; self.boards = @[dayTasks,self.primary];
 }
+- (void)newSlotTask:(id)sender {
+    TXEditTask(@{@"section":@"排期",@"ScheduledAt":[self.day stringByAppendingString:@" 09:00"],@"DurationMinutes":@30,
+        @"CategoryID":self.categoryFilter ?: @0});
+}
 - (void)pickCalendarFile:(id)sender {
     NSOpenPanel *panel = NSOpenPanel.openPanel;
-    if ([panel runModal] == NSModalResponseOK && TXCall(@"setCalendarFile",@{@"path":panel.URL.path ?: @""})) [self rebuild:nil];
+    if ([panel runModal] == NSModalResponseOK && TXCall(@"setCalendarFile",@{@"path":panel.URL.path ?: @""})) [self reloadCalendar:nil];
 }
-- (void)removeCalendarFile:(id)sender { if (TXCall(@"setCalendarFile",@{@"path":@""})) [self rebuild:nil]; }
+- (void)removeCalendarFile:(id)sender { if (TXCall(@"setCalendarFile",@{@"path":@""})) [self reloadCalendar:nil]; }
+- (void)editCalendarSubscription:(id)sender {
+    NSString *current = TXCall(@"calendarSubscription",@{}) ?: @"";
+    NSTextField *address = TXField(current,@"https:// 或 webcal://");
+    address.frame = NSMakeRect(0,0,360,26);
+    NSAlert *dialog = [NSAlert new]; dialog.messageText = @"日历订阅链接"; dialog.accessoryView = address;
+    dialog.window.initialFirstResponder = address;
+    [dialog addButtonWithTitle:@"保存订阅"]; [dialog addButtonWithTitle:@"关闭"];
+    if (current.length) [dialog addButtonWithTitle:@"取消订阅"];
+    NSModalResponse choice = [dialog runModal];
+    if (choice == NSAlertFirstButtonReturn || choice == NSAlertThirdButtonReturn) {
+        NSString *value = choice == NSAlertThirdButtonReturn ? @"" : address.stringValue;
+        if (TXCall(@"setCalendarSubscription",@{@"text":value})) [self reloadCalendar:nil];
+    }
+}
+- (void)reloadCalendar:(id)sender {
+    self.agendaDay = nil; self.agenda = nil;
+    self.calendarGeneration++; self.calendarForceRefresh = sender != nil;
+    [self rebuild:nil];
+}
+- (void)loadCalendarAgenda {
+    if (self.calendarLoading) return;
+    self.calendarLoading = YES;
+    NSUInteger generation = self.calendarGeneration;
+    NSString *day = self.day;
+    BOOL refresh = self.calendarForceRefresh; self.calendarForceRefresh = NO;
+    __weak TXWorkbench *weak = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        NSDictionary *agenda = TXCall(@"calendarAgenda",@{@"date":day,@"refresh":TXBool(refresh)});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            TXWorkbench *bench = weak;
+            bench.calendarLoading = NO;
+            if (bench.calendarGeneration == generation) {
+                bench.agendaDay = day; bench.agenda = agenda; bench.agendaTime = NSDate.date;
+            }
+            if (bench.tabs.selectedSegment == 2) [bench rebuild:nil];
+        });
+    });
+}
 - (void)toggleCalendarPeriod:(id)sender {
     if (!self.calendarWeek && ![self.day hasPrefix:[self.month substringToIndex:7]]) self.day = self.month;
     self.month = [[self.day substringToIndex:7] stringByAppendingString:@"-01"];
@@ -633,6 +761,10 @@ static NSWindow *workbenchWindow;
         return menu;
     }
     item(@"编辑任务…",@"edit",@{@"id":ident});
+    if (![t[@"ProjectFollowUp"] boolValue]) {
+        item(@"子任务…",@"edit",@{@"id":ident,@"section":@"子任务"});
+        item(@"安排时段…",@"edit",@{@"id":ident,@"section":@"排期"});
+    }
     if ([t[@"StepCount"] integerValue]) item(@"查看步骤…",@"edit",@{@"id":ident,@"section":@"步骤"});
     if ([t[@"AttachmentCount"] integerValue]) item(@"查看附件…",@"edit",@{@"id":ident,@"section":@"附件"});
     if (![t[@"Archived"] boolValue]) {
@@ -891,6 +1023,16 @@ static NSWindow *workbenchWindow;
 void TXShowWorkspace(void) {
     if (!bench) bench = [TXWorkbench new]; else [bench refresh];
     [NSApp activateIgnoringOtherApps:YES]; [bench.window makeKeyAndOrderFront:nil];
+}
+void TXFocusTaskSearch(void) {
+    if (!bench.window.isKeyWindow) TXShowWorkspace();
+    if (bench.tabs.selectedSegment == 4 || bench.showingTrash) {
+        bench.tabs.selectedSegment = 0;
+        bench.showingTrash = NO;
+        [bench refresh];
+    }
+    [bench.window makeFirstResponder:bench.search];
+    [bench.search selectText:nil];
 }
 void TXRefreshWorkspace(void) {
     if (bench.window.isVisible || bench.window.isMiniaturized) [bench refresh];

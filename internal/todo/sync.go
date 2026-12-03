@@ -4,10 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,19 +77,7 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 	if state.Head != "" && revisions[state.Head].ID == "" {
 		return SyncResult{}, errors.New("同步文件夹缺少本机上次使用的版本，等待网盘下载完成后重试")
 	}
-	if err := store.SetJSON(syncSettingsKey, state); err != nil {
-		return SyncResult{}, err
-	}
-	temporary, err := os.MkdirTemp(store.SnapshotTempDir, "todox-sync-")
-	if err != nil {
-		return SyncResult{}, err
-	}
-	defer os.RemoveAll(temporary)
-	snapshot := filepath.Join(temporary, "todox.db")
-	if err := store.Snapshot(ctx, snapshot); err != nil {
-		return SyncResult{}, err
-	}
-	localHash, err := syncFingerprint(ctx, snapshot, true)
+	localHash, err := store.localSyncFingerprint(ctx)
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -103,7 +95,7 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 	var message string
 	switch {
 	case choice == "local" || len(heads) == 0 || head.ID != "" && head.ID == state.Head && state.Hash != localHash:
-		head, err = store.publishSync(ctx, directory, snapshot, localHash, parents)
+		head, err = store.publishLocalSync(ctx, directory, localHash, parents)
 		message = "已将本机改动写入同步文件夹"
 	case choice != "" || head.ID != "" && state.Hash == localHash && head.Hash != localHash:
 		if choice != "" {
@@ -114,7 +106,12 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 			return SyncResult{}, err
 		}
 		defer incoming.Close()
-		hash, err := syncFingerprint(ctx, incoming.path, false)
+		database, err := openDatabase(incoming.path, "ro")
+		if err != nil {
+			return SyncResult{}, err
+		}
+		hash, err := syncFingerprint(ctx, database)
+		database.Close()
 		if err != nil || hash != head.Hash {
 			return SyncResult{}, errors.New("共享版本校验失败，请等待网盘下载完成后重试")
 		}
@@ -135,22 +132,57 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 		message = "本机和共享版本一致"
 	default:
 		if state.Head != "" && state.Hash != localHash {
-			branch, err := store.publishSync(ctx, directory, snapshot, localHash, []string{state.Head})
+			branch, err := store.publishLocalSync(ctx, directory, localHash, []string{state.Head})
 			if err != nil {
 				return SyncResult{}, err
 			}
 			heads = append(heads, branch)
 			state.Head, state.Hash = branch.ID, branch.Hash
-			if err := store.SetJSON(syncSettingsKey, state); err != nil {
-				return SyncResult{}, err
-			}
 		}
-		return SyncResult{Message: "检测到不同版本，请选择本机版本或接收一个共享版本", Heads: heads}, nil
+		return SyncResult{Message: "检测到不同版本，请选择本机版本或接收一个共享版本", Heads: heads}, store.SetJSON(syncSettingsKey, state)
 	}
 	if err != nil {
 		return SyncResult{}, err
 	}
 	return SyncResult{Message: message}, store.SetJSON(syncSettingsKey, syncState{Folder: root, Head: head.ID, Hash: head.Hash})
+}
+
+func (store *Store) localSyncFingerprint(ctx context.Context) (string, error) {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	return syncFingerprint(ctx, tx)
+}
+
+func (store *Store) publishLocalSync(ctx context.Context, directory, expectedHash string, parents []string) (SyncRevision, error) {
+	temporary, err := os.MkdirTemp(store.SnapshotTempDir, "todox-sync-")
+	if err != nil {
+		return SyncRevision{}, err
+	}
+	defer os.RemoveAll(temporary)
+	snapshot := filepath.Join(temporary, "todox.db")
+	if err := store.Snapshot(ctx, snapshot); err != nil {
+		return SyncRevision{}, err
+	}
+	database, err := openDatabase(snapshot, "rw")
+	if err != nil {
+		return SyncRevision{}, err
+	}
+	if _, err := database.ExecContext(ctx, `PRAGMA secure_delete=ON; DELETE FROM settings WHERE key <> 'task_filters'; VACUUM;`); err != nil {
+		database.Close()
+		return SyncRevision{}, err
+	}
+	hash, err := syncFingerprint(ctx, database)
+	database.Close()
+	if err != nil {
+		return SyncRevision{}, err
+	}
+	if hash != expectedHash {
+		return SyncRevision{}, errors.New("同步期间任务资料已变化，请重试")
+	}
+	return store.publishSync(ctx, directory, snapshot, hash, parents)
 }
 
 func readSyncRevisions(directory string) (map[string]SyncRevision, []SyncRevision, error) {
@@ -227,36 +259,47 @@ func (store *Store) publishSync(ctx context.Context, dir, snapshot, hash string,
 	return revision, os.Rename(file.Name(), path)
 }
 
-func syncFingerprint(ctx context.Context, snapshot string, stripSettings bool) (string, error) {
-	mode := "ro"
-	if stripSettings {
-		mode = "rw"
-	}
-	database, err := openDatabase(snapshot, mode)
-	if err != nil {
-		return "", err
-	}
-	defer database.Close()
-	if stripSettings {
-		if _, err := database.ExecContext(ctx, `PRAGMA secure_delete=ON; DELETE FROM settings WHERE key <> 'task_filters'; VACUUM;`); err != nil {
-			return "", err
-		}
-	}
+func syncFingerprint(ctx context.Context, database interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (string, error) {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	queries := []string{
-		`SELECT ` + strings.Replace(taskFields, ",reminder_at,notified", "", 1) + ` FROM tasks ORDER BY id`,
+		`SELECT ` + strings.Replace(taskFieldsV7, ",reminder_at,notified", "", 1) + ` FROM tasks ORDER BY id`,
 		`SELECT * FROM task_categories ORDER BY id`, `SELECT * FROM task_stages ORDER BY id`,
 		`SELECT * FROM task_steps ORDER BY task_id,position`, `SELECT * FROM attachments ORDER BY id`,
 		`SELECT task_id,due FROM task_reminders ORDER BY task_id,due`, `SELECT * FROM projects ORDER BY id`,
 		`SELECT * FROM project_phases ORDER BY id`, `SELECT * FROM project_events ORDER BY id`,
 		`SELECT value FROM settings WHERE key='task_filters'`,
 	}
+	var version int
+	if err := database.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return "", err
+	}
+	if version >= 8 {
+		const editedTasks = ` FROM tasks WHERE scheduled_at<>'' OR duration_minutes<>0 OR parent_id IS NOT NULL`
+		var extended bool
+		if err := database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+editedTasks+`)`).Scan(&extended); err != nil {
+			return "", err
+		}
+		if extended {
+			queries = append(queries, `SELECT id,scheduled_at,duration_minutes,parent_id`+editedTasks+` ORDER BY id`)
+		}
+	}
 	for _, query := range queries {
 		fmt.Fprintln(hash, query)
 		rows, err := database.QueryContext(ctx, query)
 		if err != nil {
 			return "", err
+		}
+		if query == `SELECT * FROM attachments ORDER BY id` {
+			err := hashSyncAttachments(rows, hash)
+			rows.Close()
+			if err != nil {
+				return "", err
+			}
+			continue
 		}
 		columns, err := rows.Columns()
 		if err != nil {
@@ -283,4 +326,32 @@ func syncFingerprint(ctx context.Context, snapshot string, stripSettings bool) (
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func hashSyncAttachments(rows *sql.Rows, digest hash.Hash) error {
+	var id, taskID int64
+	var name string
+	var data sql.RawBytes
+	for rows.Next() {
+		if err := rows.Scan(&id, &taskID, &name, &data); err != nil {
+			return err
+		}
+		// Match the JSON row written by older builds without allocating a second
+		// copy of the attachment or a buffer for its full base64 representation.
+		prefix, err := json.Marshal([]any{id, taskID, name})
+		if err != nil {
+			return err
+		}
+		digest.Write(prefix[:len(prefix)-1])
+		io.WriteString(digest, `,"`)
+		encoded := base64.NewEncoder(base64.StdEncoding, digest)
+		if _, err := encoded.Write(data); err != nil {
+			return err
+		}
+		if err := encoded.Close(); err != nil {
+			return err
+		}
+		io.WriteString(digest, "\"]\n")
+	}
+	return rows.Err()
 }

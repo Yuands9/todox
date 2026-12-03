@@ -10,12 +10,13 @@ import (
 
 func (m *model) listManagementActions(c ui.C) {
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-		filter := ui.Button(c.Part("advanced"), "筛选").Outline().Small()
+		filter := ui.Button(c.Part("advanced"), "更多筛选").Outline().Small().Tooltip("按项目和交付日期筛选")
 		if m.advancedTaskFilterOpen || m.advancedTaskFilter.ProjectID != 0 || m.advancedTaskFilter.Due != "" && m.advancedTaskFilter.Due != todo.DueFilters[0] {
 			filter.Secondary()
 		}
 		if filter.Clicked() {
 			m.advancedTaskFilterOpen = !m.advancedTaskFilterOpen
+			m.namingTaskFilter = false
 		}
 		batch := ui.Button(c.Part("batch"), "批量操作").Outline().Small()
 		if m.batchSelection != nil {
@@ -36,7 +37,8 @@ func (m *model) advancedFilterPanel(c ui.C) {
 	if filter.Due == "" {
 		filter.Due = todo.DueFilters[0]
 	}
-	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+	focusName := false
+	ui.Flow(c).FillWidth().Gap(8).Children(func() {
 		projects := []int64{0}
 		labels := map[int64]string{0: "全部项目"}
 		for _, project := range m.projects {
@@ -48,18 +50,13 @@ func (m *model) advancedFilterPanel(c ui.C) {
 		}
 		ui.Select(c.Part("project"), &filter.ProjectID, projects, func(id int64) string { return labels[id] }).Width(136).Label("筛选项目")
 		ui.Select(c.Part("due"), &filter.Due, todo.DueFilters, func(value string) string { return value }).Width(118).Label("筛选交付日期")
-		ui.TextField(c.Part("name"), &filter.Name, "筛选名称", "筛选名称").Grow(1).MinWidth(80)
-		if ui.Button(c.Part("save"), "保存筛选").Outline().Small().Clicked() {
-			c.After(func() {
-				filter.Name = strings.TrimSpace(filter.Name)
-				filter.Status, filter.CategoryID = m.filter, m.categoryFilter
-				if m.report(m.store.SaveTaskFilter(*filter), "已保存筛选") {
-					m.savedTaskFilters, _ = m.store.SavedTaskFilters()
-				}
-			})
+		if ui.Button(c.Part("save-as"), "保存为常用筛选…").Outline().Small().Clicked() {
+			m.namingTaskFilter = true
+			focusName = true
 		}
-		if ui.Button(c.Part("clear"), "清除").Ghost().Small().Clicked() {
+		if ui.Button(c.Part("clear"), "重置").Ghost().Small().Tooltip("清除项目和交付日期条件").Clicked() {
 			m.advancedTaskFilter = todo.TaskFilter{}
+			m.namingTaskFilter = false
 		}
 		for _, saved := range m.savedTaskFilters {
 			if saved.Name == filter.Name && ui.Button(c.Part("remove"), "删除筛选").Ghost().Small().Clicked() {
@@ -72,6 +69,27 @@ func (m *model) advancedFilterPanel(c ui.C) {
 			}
 		}
 	})
+	if m.namingTaskFilter {
+		ui.Row(c.Part("name-filter")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			name := ui.TextField(c.Part("name"), &filter.Name, "筛选名称", "例如 本周交付").Grow(1).MinWidth(80)
+			if focusName {
+				name.RequestFocus()
+			}
+			if ui.Button(c.Part("save"), "保存到侧栏").Outline().Small().Disabled(strings.TrimSpace(filter.Name) == "").Clicked() {
+				c.After(func() {
+					filter.Name = strings.TrimSpace(filter.Name)
+					filter.Status, filter.CategoryID = m.filter, m.categoryFilter
+					if m.report(m.store.SaveTaskFilter(*filter), "已保存筛选") {
+						m.savedTaskFilters, _ = m.store.SavedTaskFilters()
+						m.namingTaskFilter = false
+					}
+				})
+			}
+			if ui.Button(c.Part("cancel"), "取消").Ghost().Small().Clicked() {
+				m.namingTaskFilter = false
+			}
+		})
+	}
 }
 
 func (m *model) batchTaskPanel(c ui.C, tasks []todo.Task) {

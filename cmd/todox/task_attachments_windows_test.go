@@ -11,9 +11,39 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 	"todox/internal/todo"
 )
+
+func TestAttachmentPageLoadsExtraPicturesOnDemand(t *testing.T) {
+	m := &model{settings: todo.DefaultSettings(), theme: seriesTheme(false)}
+	m.newTask()
+	form := m.draft
+	form.section = "附件"
+	picture := testTaskPicture(t)
+	for _, name := range []string{"第一张.png", "第二张.png", "第三张.png"} {
+		m.addAttachment(form, name, bytes.Clone(picture))
+	}
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 1040, Height: 1200}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if len(form.attachmentImages) != 2 {
+		t.Fatalf("cached %d inline previews", len(form.attachmentImages))
+	}
+	if err := session.ClickLabel("button:预览"); err != nil {
+		t.Fatal(err)
+	}
+	if viewer := form.imageViewer; viewer == nil || viewer.name != "第三张.png" || viewer.fit.Width == 0 {
+		t.Fatal("the attachment's viewer did not load the requested picture")
+	}
+	if len(form.attachmentImages) != 2 {
+		t.Fatal("the extra picture was added to the inline cache")
+	}
+}
 
 func TestAttachmentPreviewUsesDisplayPixels(t *testing.T) {
 	size := image.Pt(3840, 2160)

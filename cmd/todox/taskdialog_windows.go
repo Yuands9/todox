@@ -18,11 +18,12 @@ type taskDialog struct {
 	title       string
 	date, month time.Time
 	isReminder  bool
+	isTimeBlock bool
 	clock       string
 	dateText    string
 	problem     string
 	onDate      func(string)
-	onReminder  func(time.Time)
+	onTime      func(time.Time)
 }
 
 func (m *model) dueMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window int) {
@@ -114,7 +115,7 @@ func (m *model) taskDialogView(c ui.C) {
 			if dialog.date.IsZero() {
 				m.quickSteps(c.Key("steps"), dialog)
 			} else {
-				if dialog.isReminder {
+				if dialog.isReminder || dialog.isTimeBlock {
 					ui.Row(c.Part("input")).FillWidth().Gap(10).Children(func() {
 						ui.Column(c.Part("date-column")).Grow(2).MinWidth(0).Children(func() {
 							m.formField(c.Part("date-input"), "日期", &dialog.dateText, "YYYY-MM-DD")
@@ -130,8 +131,8 @@ func (m *model) taskDialogView(c ui.C) {
 					dialog.date, dialog.month = date, monthStart(date)
 				}
 				m.dialogCalendar(c.Key("dates"), dialog)
-				if dialog.isReminder {
-					m.clockPicker(c.Part("clock"), "提醒时间", &dialog.clock, true)
+				if dialog.isReminder || dialog.isTimeBlock {
+					m.clockPicker(c.Part("clock"), dialog.title, &dialog.clock, true)
 				}
 			}
 			if dialog.problem != "" {
@@ -263,14 +264,14 @@ func (m *model) saveDateDialog(dialog *taskDialog) {
 		m.repaint()
 		return
 	}
-	if dialog.isReminder {
+	if dialog.isReminder || dialog.isTimeBlock {
 		at, err := time.ParseInLocation(todo.TimestampLayout, date+" "+strings.TrimSpace(dialog.clock), time.Local)
 		if err != nil {
 			dialog.problem = "请输入 HH:MM 格式的时间"
-		} else if !at.After(time.Now()) {
+		} else if dialog.isReminder && !at.After(time.Now()) {
 			dialog.problem = "提醒时间须晚于现在"
-		} else if dialog.onReminder != nil {
-			dialog.onReminder(at)
+		} else if dialog.onTime != nil {
+			dialog.onTime(at)
 			saved = true
 		} else if dialog.draft != nil {
 			dialog.draft.remindAt = at.Format(todo.TimestampLayout)

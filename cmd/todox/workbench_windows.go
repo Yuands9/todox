@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,7 +14,7 @@ import (
 	"todox/internal/todo"
 )
 
-var filters = []string{"全部", "今日", "未开始", "进行中", "已完成", "已搁置", "归档"}
+var filters = []string{"全部", "今日", "收件箱", "未开始", "进行中", "已完成", "已搁置", "归档"}
 
 func (m *model) page(c ui.C, compact bool) {
 	ui.Column(c).Fill().Background(m.theme.Card).Children(func() {
@@ -262,6 +263,9 @@ func (m *model) taskList(c ui.C, compact bool) {
 				if view == "列表" && m.batchSelection != nil {
 					m.batchTaskPanel(c.Part("batch"), tasks)
 				}
+				if view == "列表" && filter == "今日" && m.batchSelection == nil && m.hasNoTaskFilters() {
+					m.todaySuggestions(c.Part("suggestions"), now)
+				}
 				content := c.Key(view).Key(filter).KeyInt(int(m.categoryFilter))
 				if view == "列表" || view == "记录" {
 					m.workspaceTaskRows(content, tasks, filter, view, now, false)
@@ -300,7 +304,11 @@ func (m *model) workbenchTaskFilters(c ui.C, view, filter string, count int) {
 		}
 		search := ui.TextField(c.Part("search"), &m.search, "搜索待办", "搜索待办…").Icon(settingsSearchIcon).
 			Grow(1).MinWidth(136).Height(40).FontSize(15).Radius(9).
-			Tooltip("搜索标题、备注、来源或拼音")
+			Tooltip("搜索标题、备注、来源或拼音 · Ctrl+F")
+		if m.focusTaskSearch {
+			search.RequestFocus()
+			m.focusTaskSearch = false
+		}
 		if m.search != "" && search.Action(closeIcon, "清除搜索").ActionClicked() {
 			c.After(func() {
 				m.search = ""
@@ -352,9 +360,6 @@ func (m *model) workbenchTabs(c ui.C) {
 func (m *model) visibleTasks(filter string, now time.Time) []todo.Task {
 	var result []todo.Task
 	query := strings.ToLower(strings.TrimSpace(m.search))
-	if query != "" && m.phonetic == nil {
-		m.phonetic = phoneticIndex(m.tasks)
-	}
 	phoneticQuery := strings.Join(strings.Fields(query), "")
 	for _, task := range m.tasks {
 		if !matchesFilter(task, filter, now) || (m.source != "" && m.source != "全部来源" && m.source != task.Source) ||
@@ -364,8 +369,18 @@ func (m *model) visibleTasks(filter string, now time.Time) []todo.Task {
 		if m.tab == "列表" && !m.advancedTaskFilter.Matches(task, now) {
 			continue
 		}
-		if query != "" && !strings.Contains(strings.ToLower(task.Title+"\n"+task.Notes+"\n"+task.Source), query) && !strings.Contains(m.phonetic[task.ID], phoneticQuery) {
-			continue
+		if query != "" && !matchesTaskText(task, query) {
+			phonetic, cached := m.phonetic[task.ID]
+			if !cached {
+				if m.phonetic == nil {
+					m.phonetic = make(map[int64]string)
+				}
+				phonetic = taskPhonetics(task)
+				m.phonetic[task.ID] = phonetic
+			}
+			if !strings.Contains(phonetic, phoneticQuery) {
+				continue
+			}
 		}
 		result = append(result, task)
 	}
@@ -405,24 +420,44 @@ func (m *model) taskStateLabel(task todo.Task) string {
 }
 
 func (m *model) board(c ui.C, tasks []todo.Task) {
-	ui.Flow(c).FillWidth().Gap(10).Children(func() {
-		m.boardColumn(c.Key("pending"), "未开始", tasks, func(task todo.Task) bool { return task.State == todo.Pending })
-		for i, stage := range m.stages {
-			m.boardColumn(c.KeyInt(int(stage.ID)), stage.Name, tasks, func(task todo.Task) bool {
-				return task.State == todo.Active && (task.StageID == stage.ID || i == 0 && task.StageID == 0)
-			})
+	stages := m.stages
+	if len(stages) == 0 {
+		stages = []todo.Stage{{Name: "进行中"}}
+	}
+	stageColumns := make(map[int64]int, len(stages))
+	for i, stage := range stages {
+		stageColumns[stage.ID] = i + 1
+	}
+	done, paused := len(stages)+1, len(stages)+2
+	columns := make([][]*todo.Task, len(stages)+3)
+	for i := range tasks {
+		task := &tasks[i]
+		column := 0
+		switch task.State {
+		case todo.Active:
+			column = max(1, stageColumns[task.StageID])
+		case todo.Done:
+			column = done
+		case todo.Paused:
+			column = paused
 		}
-		m.boardColumn(c.Key("done"), "已完成", tasks, func(task todo.Task) bool { return task.State == todo.Done })
-		m.boardColumn(c.Key("paused"), "已搁置", tasks, func(task todo.Task) bool { return task.State == todo.Paused })
+		columns[column] = append(columns[column], task)
+	}
+	ui.Flow(c).FillWidth().Gap(10).Children(func() {
+		m.boardColumn(c.Key("pending"), "未开始", columns[0])
+		for i, stage := range stages {
+			m.boardColumn(c.KeyInt(int(stage.ID)), stage.Name, columns[i+1])
+		}
+		m.boardColumn(c.Key("done"), "已完成", columns[done])
+		m.boardColumn(c.Key("paused"), "已搁置", columns[paused])
 	})
 }
 
-func (m *model) boardColumn(c ui.C, title string, tasks []todo.Task, accept func(todo.Task) bool) {
+func (m *model) boardColumn(c ui.C, title string, tasks []*todo.Task) {
 	ui.Column(c).Basis(190).Grow(1).MinWidth(0).Pad(8).Gap(6).Radius(10).Background(m.theme.Card).Children(func() {
-		filtered := slices.DeleteFunc(slices.Clone(tasks), func(task todo.Task) bool { return !accept(task) })
-		ui.Text(c, fmt.Sprintf("%s  %d", title, len(filtered))).Bold().Pad(4)
-		for _, task := range filtered {
-			m.taskCard(c.KeyInt(int(task.ID)), task, workbenchCards, true)
+		ui.Text(c, fmt.Sprintf("%s  %d", title, len(tasks))).Bold().Pad(4)
+		for _, task := range tasks {
+			m.taskCard(c.KeyInt(int(task.ID)), *task, workbenchCards, true)
 		}
 	})
 }
@@ -491,6 +526,9 @@ func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 	counts := make(map[string]int)
 	for _, task := range tasks {
 		counts[task.Due]++
+		if day := task.ScheduledDay(); day != "" && day != task.Due {
+			counts[day]++
+		}
 	}
 	const cellGap = 4
 	today := time.Now().In(month.Location()).Format(todo.DateLayout)
@@ -574,8 +612,41 @@ func (m *model) calendarTasks(c ui.C, tasks []todo.Task) {
 			})
 		}
 		day := m.calendarDay.Format(todo.DateLayout)
-		ui.Text(c, day+" 的待办").Bold()
-		selected := slices.DeleteFunc(slices.Clone(tasks), func(task todo.Task) bool { return task.Due != day })
+		ui.Row(c.Part("day-heading")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, day+" 的待办").Bold().Grow(1)
+			if ui.Button(c.Part("add-slot"), "新增时段任务").Icon(addIcon).Outline().Small().Clicked() {
+				c.After(func() {
+					if m.draft != nil {
+						return
+					}
+					m.newTask()
+					if m.draft != nil {
+						m.draft.section, m.draft.slotOpen = "排期", true
+						m.draft.task.ScheduledAt, m.draft.slotDuration = day+" 09:00", "30"
+						m.draft.original.ScheduledAt, m.draft.original.DurationMinutes = m.draft.task.ScheduledAt, 30
+					}
+				})
+			}
+		})
+		var selected []todo.Task
+		for _, task := range tasks {
+			if task.Due == day || task.ScheduledDay() == day {
+				selected = append(selected, task)
+			}
+		}
+		slices.SortStableFunc(selected, func(a, b todo.Task) int {
+			aScheduled, bScheduled := a.ScheduledDay() == day, b.ScheduledDay() == day
+			if aScheduled != bScheduled {
+				if aScheduled {
+					return -1
+				}
+				return 1
+			}
+			if aScheduled {
+				return cmp.Compare(a.ScheduledAt, b.ScheduledAt)
+			}
+			return 0
+		})
 		if len(selected) == 0 {
 			ui.Text(c, "当天没有排期").Muted()
 		} else {
