@@ -19,8 +19,10 @@ type taskDialog struct {
 	date, month time.Time
 	isReminder  bool
 	clock       string
+	dateText    string
 	problem     string
 	onDate      func(string)
+	onReminder  func(time.Time)
 }
 
 func (m *model) dueMenu(c ui.C, menu *ui.MenuItems, task todo.Task, window int) {
@@ -89,6 +91,7 @@ func newDateDialog(task todo.Task, reminder bool) *taskDialog {
 		dialog.date = at
 	}
 	dialog.month = monthStart(dialog.date)
+	dialog.dateText = dialog.date.Format(todo.DateLayout)
 	return dialog
 }
 
@@ -103,7 +106,7 @@ func (m *model) openStepDialog(id int64) {
 
 func (m *model) taskDialogView(c ui.C) {
 	dialog := m.quick
-	ui.Modal(c, &dialog.open, dialog.title, ui.ModalSpec{Width: 332}, func() {
+	ui.Modal(c, &dialog.open, dialog.title, ui.ModalSpec{Width: 388}, func() {
 		ui.Column(c.Key("contents")).FillWidth().Gap(10).Children(func() {
 			if dialog.task.Title != "" {
 				ui.Text(c, dialog.task.Title).FillWidth().MinWidth(0).Ellipsis().EllipsisTooltip(true).Muted()
@@ -111,6 +114,21 @@ func (m *model) taskDialogView(c ui.C) {
 			if dialog.date.IsZero() {
 				m.quickSteps(c.Key("steps"), dialog)
 			} else {
+				if dialog.isReminder {
+					ui.Row(c.Part("input")).FillWidth().Gap(10).Children(func() {
+						ui.Column(c.Part("date-column")).Grow(2).MinWidth(0).Children(func() {
+							m.formField(c.Part("date-input"), "日期", &dialog.dateText, "YYYY-MM-DD")
+						})
+						ui.Column(c.Part("time-column")).Grow(1).MinWidth(0).Children(func() {
+							m.formField(c.Part("time-input"), "手动输入时间", &dialog.clock, "HH:MM")
+						})
+					})
+				} else {
+					m.formField(c.Part("date-input"), "日期", &dialog.dateText, "YYYY-MM-DD")
+				}
+				if date, err := time.ParseInLocation(todo.DateLayout, dialog.dateText, time.Local); err == nil && !date.Equal(dialog.date) {
+					dialog.date, dialog.month = date, monthStart(date)
+				}
 				m.dialogCalendar(c.Key("dates"), dialog)
 				if dialog.isReminder {
 					m.clockPicker(c.Part("clock"), "提醒时间", &dialog.clock, true)
@@ -131,10 +149,10 @@ func (m *model) taskDialogView(c ui.C) {
 			}
 			return
 		}
-		if ui.Button(c, "取消").Ghost().Small().Clicked() {
+		if ui.Button(c, "取消").Outline().Height(34).Clicked() {
 			dialog.open = false
 		}
-		if ui.Button(c, "保存").Small().Clicked() {
+		if ui.Button(c, "保存").Height(34).Clicked() {
 			c.After(func() { m.saveDateDialog(dialog) })
 		}
 	})
@@ -150,7 +168,7 @@ func (m *model) dialogCalendar(c ui.C, dialog *taskDialog) {
 	today, selected := now.Format(todo.DateLayout), dialog.date.Format(todo.DateLayout)
 	ui.Column(c).FillWidth().Pad(6).Gap(3).Radius(10).Background(m.theme.Background).Children(func() {
 		ui.Row(c.Key("month")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-			if ui.Button(c.Key("previous"), "上个月").Icon(backIcon).IconOnly().Ghost().Size(27, 26).
+			if ui.Button(c.Key("previous"), "上个月").Icon(backIcon).IconOnly().Outline().Size(32, 30).
 				Tooltip("上个月").Clicked() {
 				dialog.month = month.AddDate(0, -1, 0)
 			}
@@ -160,39 +178,38 @@ func (m *model) dialogCalendar(c ui.C, dialog *taskDialog) {
 			}}).Grow(1).Height(26).Tooltip("滚动切换月份").Draw(func(d *ui.DrawContext) {
 				d.Canvas.LabelCenter(monthLabel, d.Rect, gfx.TextStyle{Size: 14, Color: m.theme.Foreground})
 			})
-			if ui.Button(c.Key("next"), "下个月").Icon(nextIcon).IconOnly().Ghost().Size(27, 26).
+			if ui.Button(c.Key("next"), "下个月").Icon(nextIcon).IconOnly().Outline().Size(32, 30).
 				Tooltip("下个月").Clicked() {
 				dialog.month = month.AddDate(0, 1, 0)
 			}
 		})
-		ui.Row(c.Key("weekdays")).FillWidth().Gap(2).Children(func() {
-			for _, day := range calendarWeekdays {
-				ui.Text(c, day).Grow(1).TextCenter().Muted().FontSize(12)
+		first := calendarFirstDay(month)
+		ui.Row(c.Part("weeks")).FillWidth().Gap(3).Children(func() {
+			for weekday, name := range calendarWeekdays {
+				ui.Column(c.KeyInt(weekday)).Width(38).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Text(c.Key(name), name).FillWidth().TextCenter().Muted().FontSize(12)
+					for week := range 6 {
+						date := first.AddDate(0, 0, week*7+weekday)
+						key := date.Format(todo.DateLayout)
+						button := ui.Button(c.Key(key), fmt.Sprint(date.Day())).FillWidth().MinWidth(0).Height(27).
+							PadX(0).Small().Ghost().Radius(6).Tooltip(key).
+							Disabled(dialog.isReminder && key < today)
+						switch {
+						case key == selected:
+							button.Secondary().Bold()
+						case key == today:
+							button.Outline().Color(m.theme.Ring)
+						case date.Month() != month.Month():
+							button.Color(m.theme.MutedForeground)
+						}
+						if button.Clicked() {
+							dialog.date, dialog.month, dialog.problem = date, monthStart(date), ""
+							dialog.dateText = key
+						}
+					}
+				})
 			}
 		})
-		first := calendarFirstDay(month)
-		for week := range 6 {
-			ui.Row(c.KeyInt(week)).FillWidth().Gap(2).Children(func() {
-				for weekday := range 7 {
-					date := first.AddDate(0, 0, week*7+weekday)
-					key := date.Format(todo.DateLayout)
-					button := ui.Button(c.Key(key), fmt.Sprint(date.Day())).Grow(1).MinWidth(0).Height(25).
-						PadX(0).Small().Ghost().Radius(6).Tooltip(key).
-						Disabled(dialog.isReminder && key < today)
-					switch {
-					case key == selected:
-						button.Secondary().Bold()
-					case key == today:
-						button.Outline().Color(m.theme.Ring)
-					case date.Month() != month.Month():
-						button.Color(m.theme.MutedForeground)
-					}
-					if button.Clicked() {
-						dialog.date, dialog.month, dialog.problem = date, monthStart(date), ""
-					}
-				}
-			})
-		}
 	})
 }
 
@@ -237,13 +254,24 @@ func (m *model) quickSteps(c ui.C, dialog *taskDialog) {
 
 func (m *model) saveDateDialog(dialog *taskDialog) {
 	var saved bool
-	date := dialog.date.Format(todo.DateLayout)
+	date := strings.TrimSpace(dialog.dateText)
+	if date == "" {
+		date = dialog.date.Format(todo.DateLayout)
+	}
+	if _, err := time.Parse(todo.DateLayout, date); err != nil {
+		dialog.problem = "请输入 YYYY-MM-DD 格式的日期"
+		m.repaint()
+		return
+	}
 	if dialog.isReminder {
 		at, err := time.ParseInLocation(todo.TimestampLayout, date+" "+strings.TrimSpace(dialog.clock), time.Local)
 		if err != nil {
 			dialog.problem = "请输入 HH:MM 格式的时间"
 		} else if !at.After(time.Now()) {
 			dialog.problem = "提醒时间须晚于现在"
+		} else if dialog.onReminder != nil {
+			dialog.onReminder(at)
+			saved = true
 		} else if dialog.draft != nil {
 			dialog.draft.remindAt = at.Format(todo.TimestampLayout)
 			saved = true

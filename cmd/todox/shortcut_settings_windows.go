@@ -56,15 +56,22 @@ func parseShortcut(value string) (app.GlobalShortcut, error) {
 }
 
 func (m *model) shortcutSettings(c ui.C, form *settingsForm) {
-	ui.Text(c.Part("heading"), "全局快捷键").FontSize(14).Bold()
-	ui.Wrap(c.Part("help"), "点击右侧按键，然后按下新的组合键。").FillWidth().Muted().FontSize(12)
-	ui.Column(c.Part("bindings")).FillWidth().Radius(11).Border(1, m.theme.Border).Clip().Children(func() {
+	defaults := todoSettingsDefaults()
+	m.settingsCard(c.Part("bindings")).Children(func() {
+		ui.Row(c.Part("heading")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			settingsCardHeading(c.Part("label"), "全局快捷键", "")
+			atDefaults := m.settings.Hotkey == defaults.Hotkey && m.settings.CaptureHotkey == defaults.CaptureHotkey
+			if settingsAction(c.Part("reset-all"), "恢复默认快捷键").Icon(refreshIcon).Disabled(atDefaults || m.restoring).Clicked() {
+				c.After(func() { m.resetShortcuts(form, defaults) })
+			}
+		})
+		ui.Wrap(c.Part("hint"), "点击右侧按键以录入新的组合键。").FillWidth().FontSize(12).Muted()
 		for action := quickTaskShortcut; action <= captureTaskShortcut; action++ {
 			if action != quickTaskShortcut {
 				ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
 			}
 			row := c.Key(shortcutLabels[action])
-			ui.Row(row).FillWidth().Height(38).PadX(12).Gap(7).Items(ui.Center).Children(func() {
+			ui.Row(row).FillWidth().Height(38).Gap(7).Items(ui.Center).Children(func() {
 				ui.Text(row, shortcutLabels[action]).Grow(1).MinWidth(0).Ellipsis()
 				if form.shortcut.action == action {
 					m.shortcutCaptureControls(row, form)
@@ -74,17 +81,33 @@ func (m *model) shortcutSettings(c ui.C, form *settingsForm) {
 				if label == "" {
 					label = "未绑定"
 				}
-				if ui.Button(row.Part("change"), label).Ghost().Height(28).MinWidth(88).FontSize(12).
-					Radius(7).Background(m.theme.Card).Border(1, m.theme.Border).
+				if settingsAction(row.Part("change"), label).Height(32).MinWidth(88).FontSize(12).
 					Tooltip("修改快捷键 · " + shortcutLabels[action]).Clicked() {
 					c.After(func() { m.startShortcutRecording(form, action) })
 				}
 			})
 			if form.shortcut.action == action && form.shortcut.problem != "" {
-				ui.Wrap(row.Part("error"), form.shortcut.problem).FillWidth().PadX(12).PadBottom(8).Color(m.theme.Danger).FontSize(12)
+				ui.Wrap(row.Part("error"), form.shortcut.problem).FillWidth().Color(m.theme.Danger).FontSize(12)
 			}
 		}
 	})
+}
+
+func (m *model) resetShortcuts(form *settingsForm, defaults todo.Settings) {
+	recording := form.shortcut.action != noShortcut
+	form.shortcut = shortcutRecorder{}
+	settings := m.settings
+	quick := recording || !strings.EqualFold(settings.Hotkey, defaults.Hotkey)
+	capture := recording || !strings.EqualFold(settings.CaptureHotkey, defaults.CaptureHotkey)
+	settings.Hotkey, settings.CaptureHotkey = defaults.Hotkey, defaults.CaptureHotkey
+	if !m.report(m.updateBindings(settings, quick, capture), "") {
+		return
+	}
+	if !m.report(m.store.SaveSettings(settings), "已恢复默认快捷键") {
+		m.restoreBindings(quick, capture)
+		return
+	}
+	m.settings = settings
 }
 
 func (m *model) shortcutCaptureControls(c ui.C, form *settingsForm) {

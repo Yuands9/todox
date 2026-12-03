@@ -18,6 +18,24 @@ var controlStyles = ui.Styles{
 	Button: func(theme gfx.Theme, variant components.ButtonVariant, state gfx.State) components.ButtonLook {
 		look := components.ButtonRecipe(theme, variant, state)
 		look.Shadow = gfx.ShadowNone
+		switch variant {
+		case components.ButtonOutline:
+			look.Background = theme.Card
+			if state.Hovered || state.Pressed {
+				look.Background = theme.Hover
+			}
+			if !state.FocusVisible && !state.Invalid {
+				look.Border = theme.Border
+			}
+		case components.ButtonDestructiveOutline:
+			if !state.FocusVisible && !state.Invalid {
+				look.Border = theme.Danger
+				look.Border.Alpha *= .55
+			}
+		}
+		if state.Disabled && (variant == components.ButtonOutline || variant == components.ButtonDestructiveOutline) {
+			look.Border.Alpha *= .5
+		}
 		if variant == components.ButtonLink {
 			look.Foreground, look.Underlined = theme.Ring, true
 			if state.Disabled {
@@ -27,11 +45,14 @@ var controlStyles = ui.Styles{
 		return look
 	},
 	TextEntry: func(theme gfx.Theme, state gfx.State) components.TextEntryLook {
-		fill := theme.Muted
-		if state.Focused && !state.Disabled {
-			fill = theme.Hover
+		return desktopEntryLook(theme, state)
+	},
+	Select: func(theme gfx.Theme, state gfx.State, placeholder bool) (components.TextEntryLook, gfx.Color, gfx.Color) {
+		foreground := theme.Foreground
+		if placeholder || state.Disabled {
+			foreground = theme.MutedForeground
 		}
-		return components.TextEntryLook{Fill: fill, Radius: theme.Metrics.RadiusControl}
+		return desktopEntryLook(theme, state), foreground, theme.MutedForeground
 	},
 	Checkbox: func(theme gfx.Theme, state gfx.State) components.CheckboxLook {
 		theme.Input = theme.MutedForeground
@@ -43,6 +64,20 @@ var controlStyles = ui.Styles{
 		theme.Primary = theme.Ring
 		return components.SwitchRecipe(theme, state, progress)
 	},
+}
+
+func desktopEntryLook(theme gfx.Theme, state gfx.State) components.TextEntryLook {
+	fill, border := theme.Muted, theme.Border
+	if (state.Hovered || state.Focused) && !state.Disabled {
+		fill = theme.Hover
+	}
+	if state.FocusVisible {
+		border = theme.Ring
+	}
+	if state.Invalid {
+		border = theme.Danger
+	}
+	return components.TextEntryLook{Fill: fill, Border: border, BorderWidth: 1, Radius: theme.Metrics.RadiusControl}
 }
 
 // Colors and density follow EditorX's native workspace palette.

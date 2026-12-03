@@ -28,26 +28,28 @@ import (
 const unsavedStepPosition = -1
 
 type taskForm struct {
-	task, original             todo.Task
-	section                    string
-	remindAt, originalReminder string
-	literalTitle               string
-	aiText                     string
-	aiOpen                     bool
-	aiSetup                    bool
-	aiPending                  []taskAIInput
-	aiRunning                  *taskAIRequest
-	showSchedule               bool
-	attachmentImages           map[attachmentImageKey]attachmentPreview
-	imageViewer                *attachmentImageViewer
-	textFields                 [3]gfx.ID
-	textGesture                taskTextGesture
+	task, original                         todo.Task
+	section                                string
+	remindAt, originalReminder             string
+	otherReminders, originalOtherReminders []string
+	literalTitle                           string
+	aiText                                 string
+	aiOpen                                 bool
+	aiSetup                                bool
+	aiPending                              []taskAIInput
+	aiRunning                              *taskAIRequest
+	showSchedule                           bool
+	attachmentImages                       map[attachmentImageKey]attachmentPreview
+	imageViewer                            *attachmentImageViewer
+	textFields                             [3]gfx.ID
+	textGesture                            taskTextGesture
 }
 
 func (form *taskForm) dirty() bool {
 	return strings.TrimSpace(form.aiText) != "" || form.task.Title != form.original.Title || form.task.Notes != form.original.Notes ||
-		form.task.Source != form.original.Source || form.task.Due != form.original.Due ||
+		form.task.Source != form.original.Source || form.task.Due != form.original.Due || form.task.CategoryID != form.original.CategoryID ||
 		form.task.Repeat != form.original.Repeat || form.remindAt != form.originalReminder ||
+		!slices.Equal(form.otherReminders, form.originalOtherReminders) ||
 		form.task.ProjectID != form.original.ProjectID || form.task.ProjectPhaseID != form.original.ProjectPhaseID ||
 		!slices.Equal(form.task.Steps, form.original.Steps) ||
 		!slices.EqualFunc(form.task.Attachments, form.original.Attachments, func(a, b todo.Attachment) bool {
@@ -61,7 +63,7 @@ func (m *model) newTask() {
 	}
 	m.closeSettings()
 	m.quick = nil
-	m.draft = &taskForm{section: "内容"}
+	m.draft = &taskForm{section: "内容", task: todo.Task{CategoryID: m.categoryFilter}, original: todo.Task{CategoryID: m.categoryFilter}}
 	m.problem, m.status = "", ""
 	m.repaint()
 }
@@ -79,10 +81,7 @@ func (m *model) openTask(id int64) bool {
 	original := task
 	original.Steps, original.Attachments = slices.Clone(task.Steps), slices.Clone(task.Attachments)
 	form := &taskForm{task: task, original: original, section: "内容"}
-	if task.ReminderAt > 0 {
-		form.remindAt = time.Unix(task.ReminderAt, 0).Local().Format(todo.TimestampLayout)
-		form.originalReminder = form.remindAt
-	}
+	form.loadReminders(task)
 	if m.draft != nil {
 		m.closeAttachmentImage(m.draft)
 	}
@@ -136,6 +135,10 @@ func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResul
 	case m.restore != nil:
 		m.restore.Close()
 		m.restore = nil
+	case m.settingsDraft != nil && m.settingsDraft.categoryDialog:
+		m.settingsDraft.categoryDialog = false
+	case m.settingsDraft != nil && m.settingsDraft.stageEditor.open:
+		m.settingsDraft.stageEditor.open = false
 	case m.settingsDraft != nil:
 		m.requestCloseSettings()
 	case m.draft != nil && m.draft.imageViewer != nil:
@@ -155,7 +158,7 @@ func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResul
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
-const taskHeaderHeight = 40
+const taskHeaderHeight = 52
 
 func taskPrimaryButton(c ui.C, label string, icon gfx.Icon) ui.Box {
 	return ui.Button(c, label).Icon(icon).Size(108, 34).Shrink(0).PadX(10).Radius(9)
@@ -195,7 +198,7 @@ func (m *model) taskView(c ui.C, compact bool) {
 							label = fmt.Sprintf("附件 %d", count)
 						}
 					}
-					button := ui.Button(c.Key(section), label).Ghost().Small().PadX(8).Radius(gfx.RadiusFull)
+					button := ui.Button(c.Key(section), label).Outline().Height(34).PadX(10).Radius(8)
 					if form.section == section {
 						button.Secondary()
 					}
@@ -226,25 +229,7 @@ func (m *model) taskView(c ui.C, compact bool) {
 			}
 			switch form.section {
 			case "排期":
-				m.formSection(c.Key("schedule"), "排期与提醒", func() {
-					if task.ProjectFollowUp {
-						m.formDateField(c.Part("follow-up"), form, true)
-						return
-					}
-					ui.Grid(c, 190).FillWidth().Gap(8).Children(func() {
-						m.formDateField(c.Key("due"), form, false)
-						m.formDateField(c.Key("reminder"), form, true)
-					})
-					ui.Row(c).FillWidth().Gap(7).Items(ui.Center).Children(func() {
-						if ui.Button(c, "今天").Ghost().Small().Clicked() {
-							task.Due = time.Now().Format(todo.DateLayout)
-						}
-						if ui.Button(c, "明天").Ghost().Small().Clicked() {
-							task.Due = time.Now().AddDate(0, 0, 1).Format(todo.DateLayout)
-						}
-						ui.Select(c, &task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, repeatLabel).Grow(1).Label("重复规则")
-					})
-				})
+				m.taskSchedule(c.Key("schedule"), form)
 			case "步骤":
 				m.formSection(c.Key("steps"), "任务步骤", func() { m.stepsView(c, form) })
 			case "附件":
@@ -253,14 +238,15 @@ func (m *model) taskView(c ui.C, compact bool) {
 					m.attachmentsView(c, form)
 				})
 			case "状态":
-				m.formSection(c.Key("status"), m.taskStateLabel(*task), func() { m.taskStateView(c, *task) })
+				m.taskStateView(c.Key("status"), *task)
 			default:
 				m.formSection(c.Key("details"), "任务内容", func() {
 					ui.Text(c, "标题").Muted().FontSize(12)
 					m.taskTextArea(c.Part("title"), form, taskTitleField, "标题", "需要做什么？", 48)
 					m.quickEntryView(c.Part("quick-entry"), form)
 					ui.Text(c, "来源").Muted().FontSize(12)
-					m.taskTextArea(c.Part("source"), form, taskSourceField, "来源", "例如 工作、生活或学习", 40)
+					m.taskTextArea(c.Part("source"), form, taskSourceField, "来源", "例如邮件或会议", 40)
+					m.taskCategoryField(c.Part("category"), task)
 					m.projectTaskFields(c.Part("project"), form)
 					if task.ProjectFollowUp {
 						m.formDateField(c.Part("follow-up"), form, true)
@@ -333,12 +319,15 @@ func (m *model) formDateField(c ui.C, form *taskForm, reminder bool) {
 		}
 		icon = clockIcon
 	}
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, label).Muted().FontSize(12)
+	ui.Column(c).FillWidth().MaxWidth(430).Gap(4).Children(func() {
+		display := *value
+		if display == "" {
+			display = hint
+		}
 		ui.Row(c).FillWidth().Gap(5).Items(ui.Center).Children(func() {
-			ui.TextField(c, value, label, hint).Grow(1).MinWidth(0)
-			name := "设置" + label
-			if ui.Button(c.Key("picker"), name).Icon(icon).IconOnly().Ghost().Size(29, 27).Tooltip(name).Clicked() {
+			valueClicked := ui.Button(c.Key("value"), display).Icon(icon).Outline().Height(38).Grow(1).MinWidth(0).Tooltip("设置" + label).Clicked()
+			openClicked := ui.Button(c.Key("picker"), "设置"+label).Icon(nextIcon).IconOnly().Outline().Size(38, 38).Tooltip("打开" + label + "选择器").Clicked()
+			if valueClicked || openClicked {
 				task := form.task
 				task.ReminderAt = 0
 				if at, err := time.ParseInLocation(todo.TimestampLayout, strings.TrimSpace(form.remindAt), time.Local); err == nil {
@@ -377,14 +366,26 @@ func (m *model) saveTask(form *taskForm) {
 	if entry, ok := form.quickEntry(now); ok {
 		applyQuickEntry(&task, &reminder, entry)
 	}
-	task.ReminderAt = 0
-	if reminder = strings.TrimSpace(reminder); reminder != "" {
-		at, err := time.ParseInLocation(todo.TimestampLayout, reminder, now.Location())
+	task.Reminders = []int64{}
+	originalTimes := make(map[string]int64, len(form.task.Reminders))
+	for _, at := range form.task.Reminders {
+		originalTimes[time.Unix(at, 0).In(now.Location()).Format(todo.TimestampLayout)] = at
+	}
+	for _, value := range append([]string{reminder}, form.otherReminders...) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if at, ok := originalTimes[value]; ok {
+			task.Reminders = append(task.Reminders, at)
+			continue
+		}
+		at, err := time.ParseInLocation(todo.TimestampLayout, value, now.Location())
 		if err != nil {
 			m.fail(errors.New("提醒时间格式应为 YYYY-MM-DD HH:MM"))
 			return
 		}
-		task.ReminderAt = at.Unix()
+		task.Reminders = append(task.Reminders, at.Unix())
 	}
 	id, err := m.store.Save(task, now)
 	if err != nil {
@@ -403,16 +404,31 @@ func (m *model) saveTask(form *taskForm) {
 }
 
 func (m *model) taskStateView(c ui.C, task todo.Task) {
-	ui.Grid(c, 85).FillWidth().Gap(6).Children(func() {
-		for _, action := range m.taskActions(task) {
-			if ui.Button(c.Key(action.label), action.label).Outline().Small().Clicked() {
-				c.After(action.run)
+	m.formSection(c.Part("workflow"), "当前状态", func() {
+		ui.Row(c.Part("state")).Items(ui.Center).Gap(8).Children(func() {
+			m.taskStateBadge(c.Part("badge"), task.State)
+			if label := m.taskStateLabel(task); label != stateLabel(task.State) {
+				ui.Text(c, label).FontSize(14)
 			}
-		}
-		if !task.Archived && task.State != todo.Done && task.ReminderAt != 0 && ui.Button(c, "稍后提醒").Outline().Small().Clicked() {
-			m.snooze(task.ID)
-		}
-		if ui.Button(c, "删除任务").DestructiveOutline().Small().Clicked() {
+		})
+		ui.Grid(c.Part("actions"), 113).FillWidth().Gap(8).Children(func() {
+			for index, action := range m.taskActions(task) {
+				button := ui.Button(c.Key(action.label), action.label).Outline().Height(38).Radius(8)
+				if index == 0 && !task.Archived {
+					button.Secondary()
+				}
+				if button.Clicked() {
+					c.After(action.run)
+				}
+			}
+			if !task.Archived && task.State != todo.Done && task.ReminderAt != 0 &&
+				ui.Button(c, "稍后提醒").Icon(clockIcon).Outline().Height(38).Clicked() {
+				c.After(func() { m.snooze(task.ID) })
+			}
+		})
+	})
+	m.formSection(c.Part("delete"), "删除任务", func() {
+		if ui.Button(c, "删除任务…").DestructiveOutline().Height(38).Clicked() {
 			m.confirmDelete = true
 		}
 	})
@@ -436,7 +452,7 @@ func (m *model) stepsView(c ui.C, form *taskForm) {
 		ui.Row(row).FillWidth().Gap(7).Items(ui.Center).Children(func() {
 			ui.Checkbox(row, &step.Done, "完成步骤").Small()
 			ui.TextField(row, &step.Title, "步骤名称", "步骤内容").Grow(1).MinWidth(60)
-			if ui.Button(row, "移除").Ghost().Small().Clicked() {
+			if ui.Button(row, "移除").Outline().Small().Clicked() {
 				remove = i
 			}
 		})

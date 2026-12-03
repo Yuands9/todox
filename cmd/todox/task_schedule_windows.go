@@ -1,0 +1,134 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+	"todox/internal/todo"
+)
+
+func (form *taskForm) loadReminders(task todo.Task) {
+	form.task.Reminders = task.Reminders
+	values := task.Reminders
+	if values == nil && task.ReminderAt > 0 {
+		values = []int64{task.ReminderAt}
+	}
+	form.remindAt, form.otherReminders = "", nil
+	if len(values) > 0 {
+		form.remindAt = time.Unix(values[0], 0).Local().Format(todo.TimestampLayout)
+		for _, at := range values[1:] {
+			form.otherReminders = append(form.otherReminders, time.Unix(at, 0).Local().Format(todo.TimestampLayout))
+		}
+	}
+	form.originalReminder = form.remindAt
+	form.originalOtherReminders = slices.Clone(form.otherReminders)
+}
+
+func (m *model) taskSchedule(c ui.C, form *taskForm) {
+	if form.task.ProjectFollowUp {
+		m.formSection(c.Part("follow-up"), "项目跟进", func() { m.formDateField(c.Part("time"), form, true) })
+		return
+	}
+	m.formSection(c.Part("due-section"), "交付日期", func() {
+		m.formDateField(c.Part("due"), form, false)
+		now := time.Now()
+		ui.Grid(c.Part("quick-dates"), 77).FillWidth().Gap(6).Children(func() {
+			for _, option := range []struct {
+				label string
+				days  int
+			}{{"今天", 0}, {"明天", 1}, {"后天", 2}, {"一周后", 7}, {"两周后", 14}} {
+				value := now.AddDate(0, 0, option.days).Format(todo.DateLayout)
+				button := ui.Button(c.Key(option.label), option.label).Outline().Height(32)
+				if form.task.Due == value {
+					button.Secondary()
+				}
+				if button.Clicked() {
+					form.task.Due = value
+				}
+			}
+			if ui.Button(c.Part("clear"), "清除日期").Outline().Height(32).Disabled(form.task.Due == "" || form.task.Repeat != todo.NoRepeat).Clicked() {
+				form.task.Due = ""
+			}
+		})
+		ui.Text(c.Part("repeat-label"), "任务重复").FontSize(12).Muted()
+		ui.Select(c.Part("repeat"), &form.task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, repeatLabel).
+			FillWidth().MaxWidth(430).Height(35).Label("任务重复")
+	})
+	m.formSection(c.Part("reminder-section"), "提醒时间", func() {
+		if form.remindAt == "" {
+			ui.Text(c.Part("empty"), "暂无提醒").Muted().FontSize(13)
+		} else {
+			for index, value := range append([]string{form.remindAt}, form.otherReminders...) {
+				row := c.KeyInt(index)
+				ui.Row(row).FillWidth().MaxWidth(430).Gap(6).Items(ui.Center).Children(func() {
+					if ui.Button(row.Part("edit"), value).Icon(clockIcon).Outline().Height(36).Grow(1).MinWidth(0).Clicked() {
+						c.After(func() { m.editScheduleReminder(form, index, value) })
+					}
+					if ui.Button(row.Part("remove"), fmt.Sprintf("移除提醒 %d", index+1)).Icon(closeIcon).IconOnly().
+						Outline().Size(36, 36).Tooltip("移除提醒").Clicked() {
+						c.After(func() {
+							values := append([]string{form.remindAt}, form.otherReminders...)
+							form.setScheduleReminders(slices.Delete(values, index, index+1))
+							m.repaint()
+						})
+					}
+				})
+			}
+		}
+		if ui.Button(c.Part("add"), "添加提醒").Icon(addIcon).Secondary().Height(36).Clicked() {
+			c.After(func() { m.editScheduleReminder(form, -1, "") })
+		}
+		ui.Grid(c.Part("quick-reminders"), 95).FillWidth().Gap(6).Children(func() {
+			now := time.Now()
+			for index, label := range []string{"15 分钟后", "1 小时后", "明天 09:00", "后天 09:00"} {
+				if ui.Button(c.Key(label), label).Outline().Height(32).Clicked() {
+					at := now.Add(15 * time.Minute)
+					if index == 1 {
+						at = now.Add(time.Hour)
+					}
+					if index >= 2 {
+						day := now.AddDate(0, 0, index-1)
+						at = time.Date(day.Year(), day.Month(), day.Day(), 9, 0, 0, 0, day.Location())
+					}
+					form.updateScheduleReminder(-1, at.Format(todo.TimestampLayout))
+				}
+			}
+		})
+	})
+}
+
+func (form *taskForm) setScheduleReminders(values []string) {
+	form.remindAt, form.otherReminders = "", nil
+	if len(values) > 0 {
+		slices.Sort(values)
+		values = slices.Compact(values)
+		form.remindAt, form.otherReminders = values[0], values[1:]
+	}
+}
+
+func (m *model) editScheduleReminder(form *taskForm, index int, value string) {
+	task := form.task
+	task.ReminderAt = 0
+	if at, err := time.ParseInLocation(todo.TimestampLayout, value, time.Local); err == nil {
+		task.ReminderAt = at.Unix()
+	}
+	dialog := newDateDialog(task, true)
+	dialog.onReminder = func(at time.Time) { form.updateScheduleReminder(index, at.Format(todo.TimestampLayout)) }
+	m.quick = dialog
+	m.repaint()
+}
+
+func (form *taskForm) updateScheduleReminder(index int, value string) {
+	var values []string
+	if form.remindAt != "" {
+		values = append([]string{form.remindAt}, form.otherReminders...)
+	}
+	if index >= 0 {
+		values[index] = value
+	} else {
+		values = append(values, value)
+	}
+	form.setScheduleReminders(values)
+}

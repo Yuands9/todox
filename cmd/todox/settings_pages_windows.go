@@ -61,7 +61,7 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 	if usage.ready {
 		size = storageSize(total)
 	}
-	ui.Column(c.Part("usage")).FillWidth().Pad(14).Gap(9).Radius(12).Border(1, m.theme.Border).Children(func() {
+	m.settingsCard(c.Part("usage")).Children(func() {
 		ui.Row(c.Part("usage-heading")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, "TodoX 总占用").FontSize(12).Muted()
@@ -102,7 +102,7 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 		}
 	})
 	m.settingRow(c.Part("backup"), "备份与恢复", "导出任务、附件和设置。恢复前会生成一份当前数据的备份。", true, func() {
-		ui.Row(c.Part("backup-actions")).FillWidth().Gap(8).Children(func() {
+		ui.Flow(c.Part("backup-actions")).FillWidth().Gap(8).Children(func() {
 			if settingsAction(c.Part("export"), "导出备份").Icon(downloadIcon).Disabled(m.backupBusy).Clicked() {
 				c.After(m.exportBackup)
 			}
@@ -119,7 +119,15 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 			})
 		}
 	})
-	m.settingRow(c.Part("auto-backup"), "自动备份", "自动把备份保存在数据目录，按设置的数量保留。", true, func() {
+	m.settingsCard(c.Part("auto-backup")).Children(func() {
+		ui.Row(c.Part("auto-backup-heading")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
+			ui.Text(c, "自动备份").FontSize(14).Bold().Grow(1).MinWidth(0).Ellipsis()
+			unchanged := form.value.AutoBackup == m.settings.AutoBackup && strings.TrimSpace(form.keep) == fmt.Sprint(m.settings.BackupKeep)
+			if settingsPrimaryAction(c.Part("save"), "保存备份设置").Icon(checkIcon).Disabled(m.restoring || unchanged).Clicked() {
+				c.After(func() { m.saveBackupSettings(form) })
+			}
+		})
+		ui.Wrap(c, "自动把备份保存在数据目录，按设置的数量保留。").FillWidth().FontSize(12).Muted()
 		ui.Grid(c.Part("backup-fields"), 136).FillWidth().Gap(8).Children(func() {
 			ui.Column(c.Part("interval")).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, "备份频率").FontSize(12).Muted()
@@ -129,10 +137,6 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 			})
 			m.numberPicker(c.Part("retention"), "保留备份份数", &form.keep, minBackupCopies, maxBackupCopies)
 		})
-		if settingsAction(c.Part("save-backup"), "保存备份设置").Disabled(form.value.AutoBackup == m.settings.AutoBackup &&
-			strings.TrimSpace(form.keep) == fmt.Sprint(m.settings.BackupKeep)).Clicked() {
-			c.After(func() { m.saveBackupSettings(form) })
-		}
 	})
 }
 
@@ -182,7 +186,7 @@ func (m *model) aboutSettings(c ui.C, form *settingsForm, compact bool) {
 		{"构建", todoBuild, settingsIcon},
 		{"运行时", runtime.Version(), modelIcon},
 	}
-	ui.Column(c.Part("product")).FillWidth().Pad(14).Gap(8).Background(m.theme.Card).Radius(14).Border(1, m.theme.Border).Children(func() {
+	m.settingsCard(c.Part("product")).Children(func() {
 		ui.Row(c.Part("product-heading")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Image(c.Part("logo"), gfx.Bitmap{Pix: icon.RGBA, Width: icon.Size, Height: icon.Size, Stride: icon.Size * 4}).Size(52, 52).Shrink(0)
 			ui.Column(c.Part("name")).Grow(1).MinWidth(0).Gap(4).Children(func() {
@@ -194,11 +198,11 @@ func (m *model) aboutSettings(c ui.C, form *settingsForm, compact bool) {
 			}
 		})
 		if compact {
-			m.copyVersionButton(c.Part("copy"), form)
+			settingsActions(c.Part("copy-actions")).Children(func() { m.copyVersionButton(c.Part("copy"), form) })
 		}
 	})
-	ui.Text(c.Part("version-title"), "版本信息").FontSize(14).Bold()
-	ui.Column(c.Part("version-grid")).FillWidth().Pad(10).Gap(8).Radius(12).Background(m.theme.Card).Border(1, m.theme.Border).Children(func() {
+	m.settingsCard(c.Part("version-grid")).Children(func() {
+		settingsCardHeading(c.Part("version-title"), "版本信息", "")
 		for row := 0; row < len(fields); row += 2 {
 			ui.Row(c.KeyInt(row)).FillWidth().Gap(8).Children(func() {
 				for _, field := range fields[row : row+2] {
@@ -220,7 +224,7 @@ func (m *model) aboutSettings(c ui.C, form *settingsForm, compact bool) {
 		}
 	})
 	m.settingRow(c.Part("project"), "发布仓库", "Windows 版本下载与更新日志。", compact, func() {
-		ui.Row(c.Part("links")).Gap(8).Items(ui.Center).Children(func() {
+		ui.Flow(c.Part("links")).Gap(8).Items(ui.Center).Children(func() {
 			if settingsLink(c.Part("github"), "GitHub").Clicked() {
 				c.After(func() { m.report(app.OpenURL(todoGitHub), "") })
 			}

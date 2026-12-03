@@ -15,6 +15,7 @@ go test -count=1 ./...
 | 点击命中 | `TestCompanionClickOutline` 覆盖猫猫两只耳朵和耳间空隙，以及白帆的星点、冰雾的雾边。 |
 | 预览列表 | `TestPreviewShowsSeveralTasksAndScrollsForTheRest`、`TestPreviewResizeKeepsTheBallFacingCorner`、`TestPreviewOffersUnfinishedStepsInTheDefaultStage` 验证任务数量、滚动、锚点和下一步入口。 |
 | 提醒输入 | `TestReminderValuePickersUseClicksAndWheel` 核对免打扰两个下拉组的间距、选择和保存。任务提醒的滚轮和加减由 `TestTaskReminderScrollsCalendarAndClock` 覆盖。 |
+| 多次提醒 | `TestScheduleDateEntryAndReminderList` 覆盖日期输入框、手输、快捷提醒及逐条移除。`TestMultipleRemindersAreDeliveredAndSnoozedIndependently` 覆盖调度、稍后提醒、备份还原及重复任务继承。 |
 | 免打扰调度 | `TestQuietEndBoundaries` 核对同日与跨午夜时段、开始和结束时刻、关闭及相同边界。 |
 | 持久化和升级 | `internal/todo` 的测试覆盖旧数据库迁移、重复任务和备份恢复。更新下载和替换回退见 `TestReceiveTodoUpdateAndRollback`。 |
 
@@ -42,6 +43,8 @@ Remove-Item Env:TODOX_PREVIEW_DESKTOP_TEST
 | F04 | 把浮球移到屏幕右下角，右击并将鼠标移进菜单，再按 Esc。 | 菜单按可用空间向上展开，鼠标移入菜单时浮球保持展开，Esc 关闭菜单。 |
 | R01 | 在工作台和快捷面板设置中输入免打扰开始 23:01、结束 08:00，保存后重新打开。 | 开始、结束各有小时和分钟下拉。下拉组留有间距，窄窗可换行。两组值保存成功。 |
 | R02 | 安排一条处于免打扰范围内的待办提醒，观察结束时刻。再尝试保存相同起止时间，最后关闭免打扰。 | 免打扰内暂缓展示待办提醒，结束时重新检查到期提醒。相同起止时间被拦截。关闭后已缓存的免打扰时段清空。 |
+| R03 | 在 Windows 和 Mac 上分别点击交付日期、添加提醒、点击已添加的提醒。用日历和手输各设置一条，保存重开并稍后处理其中一条。 | 星期和日期对齐，交付日期与提醒独立。修改或稍后处理一条提醒时，其余提醒继续按原时间触发。 |
+| S01 | 从工作台、快捷面板进入设置，用左上角「返回」回到原界面。在「通用」开启开机自启，重新登录后再关闭并复查。 | 返回到原入口。开关状态和系统登录项一致。 |
 | P01 | 双开正式版、预览版，各创建一条不同标题的任务。退出预览版后打开它。 | 两个窗口同时运行，任务和设置彼此隔离，重开后恢复对应版本的数据。 |
 | P02 | 将正式版收起到托盘，再从 EditorX 打开它。 | 正式版工作台恢复，同一数据目录没有新增进程。 |
 
@@ -49,9 +52,9 @@ Remove-Item Env:TODOX_PREVIEW_DESKTOP_TEST
 
 ## 发布复核
 
-1. 对同一份源码运行全量测试，再构建正式版与 `-Preview` 预览版。
+1. 对同一份源码运行 Windows x64、macOS Apple 芯片和 macOS Intel 的全量测试。使用对应平台的脚本分别构建正式版和预览版。
 2. 确认 ZIP 内的 `TodoX.exe` 与单独 EXE 的 SHA-256 相同。把正式 EXE、ZIP 和独立预览 EXE 的校验值写入发布说明。
-3. 两个平台的 `main` 与发行标签应能追溯到发布提交。公开发行后检查附件名、大小和 SHA-256。
+3. GitHub 和 CNB 使用同一发行标签和同一批附件。公开发行后检查三种架构的附件名、大小和 SHA-256，再在 GitHub 不可访问时验证 CNB 的版本检查与下载。
 4. 文档和测试可在发布后向 `main` 提交。已发布的标签用于定位对应二进制源码。
 
 ## macOS 验证

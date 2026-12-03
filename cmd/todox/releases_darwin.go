@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"runtime"
-	"strings"
 )
 
 func macProduct() (string, string) {
@@ -17,24 +14,16 @@ func macProduct() (string, string) {
 
 func macAsset(release todoRelease) (todoReleaseAsset, bool) {
 	product, _ := macProduct()
-	if release.Draft || release.PreRelease || !newerThanTodo(release.Tag) {
-		return todoReleaseAsset{}, false
-	}
 	for _, name := range []string{product + "-macos-" + runtime.GOARCH + ".zip", product + "-macos-universal.zip"} {
-		for _, a := range release.Assets {
-			hash, ok := strings.CutPrefix(a.Digest, "sha256:")
-			digest, err := hex.DecodeString(hash)
-			if ok && err == nil && len(digest) == sha256.Size && a.Size > 0 && a.Size <= maxUpdateBytes &&
-				a.Name == name && a.State == "uploaded" && a.URL == todoGitHub+"/releases/download/"+release.Tag+"/"+name {
-				return a, true
-			}
+		if asset, ok := release.updateAsset(name); ok {
+			return asset, true
 		}
 	}
 	return todoReleaseAsset{}, false
 }
 
 func findMacRelease(ctx context.Context, tag string) (todoRelease, todoReleaseAsset, error) {
-	releases, err := readTodoReleases(ctx, todoReleaseAPI+"?per_page=20")
+	releases, err := checkTodoReleases(ctx, tag)
 	for _, release := range releases {
 		if tag != "" && tag != release.Tag {
 			continue
@@ -51,5 +40,5 @@ func macRelease() (any, error) {
 	if err != nil || release.Tag == "" {
 		return map[string]string{}, err
 	}
-	return map[string]string{"tag": release.Tag, "notes": release.Notes, "url": todoGitHub + "/releases/tag/" + release.Tag}, nil
+	return map[string]string{"tag": release.Tag, "notes": release.Notes, "url": release.pageURL()}, nil
 }

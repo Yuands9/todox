@@ -113,7 +113,7 @@ id TXCall(NSString *op, NSDictionary *args) {
     id value = invoke(op,args);
     static NSSet *mutations;
     static dispatch_once_t once;
-    dispatch_once(&once,^{mutations = [NSSet setWithArray:@[@"saveTask",@"state",@"urgent",@"archive",@"delete",@"schedule",@"step",@"nextStep",@"reminder",@"notified",@"saveProject",@"savePhase",@"completePhase",@"reopenPhase",@"noteProject",@"saveSettings",@"restore"]];});
+    dispatch_once(&once,^{mutations = [NSSet setWithArray:@[@"saveTask",@"saveStages",@"saveCategory",@"deleteCategory",@"moveCategory",@"setCategoryHidden",@"state",@"urgent",@"archive",@"delete",@"schedule",@"step",@"nextStep",@"reminder",@"notified",@"saveProject",@"savePhase",@"completePhase",@"reopenPhase",@"noteProject",@"saveSettings",@"restore"]];});
     if (value && [mutations containsObject:op]) {
         dispatch_async(dispatch_get_main_queue(),^{
             [[NSNotificationCenter defaultCenter] postNotificationName:@"TXChanged" object:op];

@@ -38,7 +38,14 @@ func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
 	}
 	card := ui.Column(c).FillWidth().MinWidth(0).PadX(9).PadY(6).Gap(2).Radius(10).
 		Border(1, border).Background(m.theme.Card).DropFiles(&state.drop)
+	category := m.category(task.CategoryID)
+	if category.ID != 0 {
+		card.PadLeft(15)
+	}
 	card.Children(func() {
+		if category.ID != 0 {
+			ui.Column(c.Part("category-color")).Absolute().Left(6).Top(9).Bottom(9).Width(3).Radius(2).Background(gfx.RGB24(category.Color))
+		}
 		ui.Row(c.Key("title")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
 			m.cardCheck(c.Key("check"), task)
 			title := ui.Text(c.Key("name"), task.Title).Grow(1).MinWidth(0).Height(27).PadX(4).
@@ -64,7 +71,7 @@ func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
 			ui.Menu(c.Key("actions"), more, &state.more, drawMenu)
 		})
 		ui.Row(c.Key("meta")).FillWidth().PadLeft(3).Gap(4).Items(ui.Center).Children(func() {
-			m.cardMetadata(c, task, state, window, narrow)
+			m.cardMetadata(c, task, state, window, narrow, category.Name)
 		})
 	})
 	if _, paths := state.drop.Dropped(); len(paths) != 0 {
@@ -110,8 +117,12 @@ func (m *model) taskStateBadge(c ui.C, state todo.State) {
 	})
 }
 
-func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool) {
+func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool, category string) {
 	m.taskStateBadge(c.Key("state"), task.State)
+	if category != "" {
+		ui.Text(c.Part("category-name"), category).MaxWidth(76).MinWidth(0).FontSize(12).Muted().
+			Ellipsis().EllipsisTooltip(true)
+	}
 	if detail := m.taskStateLabel(task); detail != stateLabel(task.State) {
 		ui.Text(c.Key("detail"), detail).FontSize(12).Muted().MinWidth(0).MaxWidth(96).Ellipsis().EllipsisTooltip(true)
 	}

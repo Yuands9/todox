@@ -21,9 +21,10 @@ static NSString *const taskPasteboard = @"org.todox.schedule-task";
         if (!line) { line = [TXTaskStatusLine line]; line.identifier=@"taskStatus"; }
         [line showState:[entry[@"State"] integerValue] detail:inlineTitle ? entry[@"Title"] : entry[@"Status"]];
         if (inlineTitle) {
-            line.detail.font=[NSFont systemFontOfSize:13];
-            line.detail.textColor=[entry[@"Urgent"] boolValue] ? NSColor.systemRedColor : NSColor.labelColor;
+            line.detail.attributedStringValue=TXCategorizedTitle(entry[@"Title"],entry[@"TaskCategory"],[NSFont systemFontOfSize:13],
+                [entry[@"Urgent"] boolValue] ? NSColor.systemRedColor : NSColor.labelColor);
         }
+        line.toolTip=entry[@"TaskCategory"] ? [@"分类 · " stringByAppendingString:entry[@"TaskCategory"][@"Name"]] : nil;
         return line;
     }
     NSTextField *cell = [self makeViewWithIdentifier:@"value" owner:nil];
@@ -32,6 +33,10 @@ static NSString *const taskPasteboard = @"org.todox.schedule-task";
     cell.stringValue = value; cell.toolTip = entry[@"Notes"] ?: value;
     cell.font = entry[@"group"] ? [NSFont boldSystemFontOfSize:12] : [NSFont systemFontOfSize:13];
     cell.textColor = [key isEqual:@"Title"] && [entry[@"Urgent"] boolValue] ? NSColor.systemRedColor : NSColor.labelColor;
+    if ([key isEqual:@"Title"] && entry[@"TaskCategory"]) {
+        cell.attributedStringValue=TXCategorizedTitle(value,entry[@"TaskCategory"],cell.font,cell.textColor);
+        cell.toolTip=[@"分类 · " stringByAppendingString:entry[@"TaskCategory"][@"Name"]];
+    }
     return cell;
 }
 - (void)open:(id)sender {
@@ -74,7 +79,9 @@ static NSString *const taskPasteboard = @"org.todox.schedule-task";
 @property NSButton *add;
 @property NSStackView *filters;
 @property NSView *body;
-@property NSArray *tasks,*stages,*projects;
+@property NSArray *tasks,*stages,*projects,*categories;
+@property NSNumber *categoryFilter;
+@property BOOL sidebarCollapsed;
 @property NSDictionary *settings;
 @property TXRows *primary;
 @property NSArray<TXRows *> *boards;
@@ -114,15 +121,35 @@ static NSWindow *workbenchWindow;
     NSStackView *root = TXStack(YES,@[]); TXFill(self.window.contentView,root,16);
     self.tabs = [NSSegmentedControl segmentedControlWithLabels:@[@"列表",@"看板",@"日历",@"记录",@"项目"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabChanged:)];
     self.tabs.selectedSegment = 0; self.tabs.segmentStyle = NSSegmentStyleTexturedRounded;
-    self.add = TXButton(@"新建任务",self,@selector(add:));
-    NSView *space = [NSView new];
-    TXWide(root,TXStack(NO,@[self.tabs,space,self.add,TXButton(self.window.level == NSNormalWindowLevel ? @"置顶" : @"取消置顶",self,@selector(pin:)),TXButton(@"快捷面板",self,@selector(quick:)),TXButton(@"设置",self,@selector(settings:))]));
+    self.tabs.controlSize = NSControlSizeLarge;
+    self.tabs.segmentDistribution = NSSegmentDistributionFillEqually;
+    [self.tabs setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    self.add = TXIconButton(@"新建任务",@"plus",self,@selector(add:));
+    self.add.controlSize = NSControlSizeLarge;
+    NSStackView *toolbar = TXStack(NO,@[self.tabs,self.add,TXButton(self.window.level == NSNormalWindowLevel ? @"置顶" : @"取消置顶",self,@selector(pin:)),TXButton(@"快捷面板",self,@selector(quick:)),TXButton(@"设置",self,@selector(settings:))]);
+    toolbar.distribution = NSStackViewDistributionFill;
+    TXWide(root,toolbar);
     self.search = [NSSearchField new]; self.search.delegate = self;
-    self.search.placeholderString = @"搜索标题、备注、来源或拼音";
+    self.search.controlSize = NSControlSizeLarge;
+    self.search.font = [NSFont systemFontOfSize:15];
+    self.search.placeholderString = @"搜索待办…";
+    self.search.accessibilityLabel = @"搜索待办";
+    self.search.toolTip = @"搜索标题、备注、来源或拼音";
     self.search.stringValue = TXListFilters[@"query"] ?: @"";
     self.filter = TXCategoryPopup(self,@selector(rebuild:));
+    self.filter.controlSize = NSControlSizeLarge;
     self.source = TXPopup(@[],self,@selector(rebuild:));
-    self.filters = TXStack(NO,@[self.search,self.source,self.filter]); TXWide(root,self.filters);
+    self.filters = TXStack(NO,@[self.filter,self.search,self.source]);
+    self.filters.spacing = 12;
+    self.filters.distribution = NSStackViewDistributionFill;
+    [self.search setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    TXWide(root,self.filters);
+    [NSLayoutConstraint activateConstraints:@[
+        [self.filter.widthAnchor constraintEqualToConstant:112],
+        [self.search.widthAnchor constraintGreaterThanOrEqualToConstant:136],
+        [self.search.heightAnchor constraintGreaterThanOrEqualToConstant:38],
+        [self.source.widthAnchor constraintEqualToConstant:110]
+    ]];
     TXWide(root,TXReminderBanner(NO));
     self.body = [NSView new]; TXWide(root,self.body);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed:) name:@"TXChanged" object:nil];
@@ -174,6 +201,8 @@ static NSWindow *workbenchWindow;
     self.today = [self.dayFormat stringFromDate:NSDate.date];
     self.tasks = TXItems(TXCall(@"tasks",@{@"query":self.tabs.selectedSegment == 4 ? @"" : self.search.stringValue}));
     self.stages = TXItems(TXCall(@"stages",@{})); self.settings = TXCall(@"settings",@{});
+    self.categories = TXItems(TXCall(@"categories",@{}));
+    if (!TXFindCategory(self.categories,self.categoryFilter)) self.categoryFilter = @0;
     if (self.tabs.selectedSegment == 4) self.projects = TXItems(TXCall(@"projects",@{})); else self.projects = @[];
     TXLoadSources(self.source);
     [self rebuild:nil];
@@ -181,14 +210,16 @@ static NSWindow *workbenchWindow;
 - (BOOL)visible:(NSDictionary *)t {
     NSString *source = self.source.selectedItem.representedObject;
     if (source.length && ![source isEqual:t[@"Source"]]) return NO;
+    if (self.categoryFilter.longLongValue && ![self.categoryFilter isEqual:t[@"CategoryID"]]) return NO;
     if (self.tabs.selectedSegment == 3) return [t[@"State"] integerValue] == 2;
-    return TXMatchesCategory(t,self.filter.indexOfSelectedItem,self.today);
+    return TXMatchesStatusFilter(t,self.filter.indexOfSelectedItem,self.today);
 }
 - (NSArray *)displayTasks:(NSArray *)tasks {
     NSMutableArray *display = [NSMutableArray new];
     NSDateFormatter *completed = self.tabs.selectedSegment == 3 ? TXFormatter(@"MM-dd HH:mm") : nil;
     for (NSDictionary *t in tasks) {
         NSMutableDictionary *r = [t mutableCopy]; r[@"Status"] = TXTaskDetail(t,self.stages);
+        r[@"TaskCategory"] = TXFindCategory(self.categories,t[@"CategoryID"]);
         NSInteger steps = [t[@"StepCount"] integerValue];
         r[@"Progress"] = steps ? [NSString stringWithFormat:@"%@/%@",t[@"DoneStepCount"],t[@"StepCount"]] : @"";
         if (self.tabs.selectedSegment == 3 && [t[@"CompletedAt"] doubleValue]) {
@@ -244,14 +275,72 @@ static NSWindow *workbenchWindow;
     }
     return result;
 }
+- (void)toggleSidebar:(id)sender {
+    self.sidebarCollapsed = !self.sidebarCollapsed;
+    [self rebuild:nil];
+}
+- (void)chooseCategory:(NSButton *)sender {
+    self.categoryFilter = @(sender.tag);
+    [self rebuild:nil];
+}
+- (NSView *)categorySidebar {
+    BOOL collapsed = self.sidebarCollapsed;
+    NSBox *panel = [NSBox new]; panel.boxType = NSBoxCustom; panel.cornerRadius = 10;
+    panel.borderWidth = 1; panel.borderColor = NSColor.separatorColor; panel.fillColor = NSColor.controlBackgroundColor;
+    panel.contentViewMargins = NSZeroSize;
+    NSStackView *stack = TXStack(YES,@[]); stack.alignment = NSLayoutAttributeCenterX;
+    TXFill(panel.contentView,stack,7);
+    if (!collapsed) [stack addArrangedSubview:TXLabel(@"分类")];
+    NSScrollView *scroll = [NSScrollView new]; scroll.hasVerticalScroller = YES; scroll.drawsBackground = NO;
+    NSStackView *rows = TXStack(YES,@[]); rows.spacing = 5; rows.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.documentView = rows;
+    [NSLayoutConstraint activateConstraints:@[
+        [rows.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
+        [rows.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
+        [rows.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor]
+    ]];
+    TXWide(stack,scroll);
+    NSArray *categories = [@[@{@"ID":@0,@"Name":@"全部分类"}] arrayByAddingObjectsFromArray:self.categories];
+    for (NSDictionary *category in categories) {
+        if ([category[@"Hidden"] boolValue]) continue;
+        NSString *name = category[@"Name"];
+        NSButton *button = TXButton(collapsed ? @"" : name,self,@selector(chooseCategory:));
+        button.tag = [category[@"ID"] integerValue];
+        [button setButtonType:NSButtonTypePushOnPushOff];
+        button.state = [category[@"ID"] isEqual:self.categoryFilter] ? NSControlStateValueOn : NSControlStateValueOff;
+        button.toolTip = name; button.accessibilityLabel = name;
+        button.image = category[@"Color"] ? TXCategorySwatch(category[@"Color"]) : [NSImage imageWithSystemSymbolName:@"tag" accessibilityDescription:nil];
+        button.imagePosition = collapsed ? NSImageOnly : NSImageLeading;
+        button.alignment = collapsed ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+        button.lineBreakMode = NSLineBreakByTruncatingTail;
+        [button setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [button.heightAnchor constraintEqualToConstant:32].active = YES;
+        TXWide(rows,button);
+    }
+    NSString *label = collapsed ? @"展开侧栏" : @"收起侧栏";
+    NSButton *toggle = TXIconButton(@"",collapsed ? @"arrow.right" : @"sidebar.left",self,@selector(toggleSidebar:));
+    toggle.bordered = NO; toggle.imagePosition = NSImageOnly;
+    toggle.toolTip = label; toggle.accessibilityLabel = label;
+    [toggle.widthAnchor constraintEqualToConstant:34].active = YES;
+    [toggle.heightAnchor constraintEqualToConstant:32].active = YES;
+    [stack addArrangedSubview:toggle];
+    [panel.widthAnchor constraintEqualToConstant:collapsed ? 52 : 150].active = YES;
+    return panel;
+}
 - (void)rebuild:(id)sender {
     NSInteger tab = self.tabs.selectedSegment;
     self.add.title = tab == 4 ? @"新建项目" : @"新建任务";
     self.filters.hidden = tab == 4; self.filter.hidden = tab == 3;
     for (NSView *v in self.body.subviews.copy) [v removeFromSuperview];
     self.primary = nil; self.boards = nil;
-    NSStackView *content = TXStack(YES,@[]); TXFill(self.body,content,0);
-    if (tab == 4) { [self showProjects:content]; return; }
+    NSStackView *content = TXStack(YES,@[]);
+    if (tab == 4) { TXFill(self.body,content,0); [self showProjects:content]; return; }
+    NSView *sidebar = [self categorySidebar];
+    NSStackView *workspace = TXStack(NO,@[sidebar,content]);
+    workspace.alignment = NSLayoutAttributeTop; workspace.distribution = NSStackViewDistributionFill;
+    TXFill(self.body,workspace,0);
+    [sidebar.heightAnchor constraintEqualToAnchor:workspace.heightAnchor].active = YES;
+    [content.heightAnchor constraintEqualToAnchor:workspace.heightAnchor].active = YES;
     NSMutableArray *visible = [NSMutableArray new];
     for (NSDictionary *t in self.tasks) if ([self visible:t]) [visible addObject:t];
     NSArray *tasks = [self displayTasks:visible];
@@ -288,19 +377,35 @@ static NSWindow *workbenchWindow;
 - (void)showCalendar:(NSArray *)tasks in:(NSStackView *)parent {
     NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     NSDate *monthStart = [self.dayFormat dateFromString:self.month];
-    NSString *label = [TXFormatter(@"yyyy 年 MM 月") stringFromDate:monthStart];
-    NSButton *previous = TXButton(@"‹ 上月",self,@selector(moveMonth:)); previous.tag = -1;
-    NSButton *next = TXButton(@"下月 ›",self,@selector(moveMonth:)); next.tag = 1;
+    NSTextField *monthTitle = TXLabel([TXFormatter(@"yyyy 年 MM 月") stringFromDate:monthStart]);
+    monthTitle.alignment = NSTextAlignmentCenter;
+    monthTitle.font = [NSFont boldSystemFontOfSize:17];
+    [monthTitle setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSButton *previous = TXIconButton(@"上月",@"chevron.left",self,@selector(moveMonth:)); previous.tag = -1;
+    NSButton *next = TXIconButton(@"下月",@"chevron.right",self,@selector(moveMonth:)); next.tag = 1;
     NSButton *undo = TXButton(@"撤销排期",self,@selector(undo:)); undo.enabled = self.lastSchedule != nil;
-    [parent addArrangedSubview:TXStack(NO,@[previous,TXLabel(label),next,undo])];
     NSStackView *split = TXStack(NO,@[]); split.alignment = NSLayoutAttributeTop; TXWide(parent,split);
     NSStackView *left = TXStack(YES,@[]), *right = TXStack(YES,@[]);
+    split.spacing = 12;
+    split.distribution = NSStackViewDistributionFill;
     [split addArrangedSubview:left]; [split addArrangedSubview:right]; [right.widthAnchor constraintEqualToConstant:248].active = YES;
     [left.heightAnchor constraintEqualToAnchor:split.heightAnchor].active = YES;
     [right.heightAnchor constraintEqualToAnchor:split.heightAnchor].active = YES;
+    NSStackView *monthHeader = TXStack(NO,@[previous,monthTitle,next]);
+    monthHeader.distribution = NSStackViewDistributionFill;
+    TXWide(left,monthHeader);
+    [previous.widthAnchor constraintEqualToAnchor:next.widthAnchor].active = YES;
+    [monthHeader.heightAnchor constraintEqualToConstant:36].active = YES;
+    NSTextField *queueTitle = TXLabel(@"安排交付日期");
+    queueTitle.font = [NSFont boldSystemFontOfSize:15];
+    NSStackView *queueHeader = TXStack(NO,@[queueTitle,undo]);
+    TXWide(right,queueHeader);
+    [queueHeader.heightAnchor constraintEqualToAnchor:monthHeader.heightAnchor].active = YES;
     NSStackView *weekdays = TXStack(NO,@[]); weekdays.distribution = NSStackViewDistributionFillEqually;
+    weekdays.spacing = 4;
     for (NSString *w in @[@"一",@"二",@"三",@"四",@"五",@"六",@"日"]) {
-        NSTextField *label = TXLabel(w); label.alignment = NSTextAlignmentCenter; [weekdays addArrangedSubview:label];
+        NSTextField *label = TXLabel(w); label.alignment = NSTextAlignmentCenter; label.textColor = NSColor.secondaryLabelColor;
+        [weekdays addArrangedSubview:label];
     }
     TXWide(left,weekdays);
     NSDate *first = [cal dateByAddingUnit:NSCalendarUnitDay value:-(([cal component:NSCalendarUnitWeekday fromDate:monthStart]+5)%7) toDate:monthStart options:0];
@@ -314,23 +419,28 @@ static NSWindow *workbenchWindow;
     __weak TXWorkbench *weak = self;
     for (int w=0;w<6;w++) {
         NSStackView *row = TXStack(NO,@[]); row.distribution = NSStackViewDistributionFillEqually;
+        row.spacing = weekdays.spacing;
         for (int d=0;d<7;d++) {
             NSDate *date = [cal dateByAddingUnit:NSCalendarUnitDay value:w*7+d toDate:first options:0];
             NSString *key = [self.dayFormat stringFromDate:date]; NSString *name = [NSString stringWithFormat:@"%ld",(long)[cal component:NSCalendarUnitDay fromDate:date]];
             if ([counts[key] integerValue]) name = [name stringByAppendingFormat:@" · %@",counts[key]];
             TXDay *day = [TXDay buttonWithTitle:name target:self action:@selector(dayClicked:)];
-            day.date = key; day.toolTip = key; day.accessibilityLabel = key; day.bezelStyle = NSBezelStyleRegularSquare;
-            day.contentTintColor = [key isEqual:self.day] ? NSColor.controlAccentColor : nil;
+            day.date = key; day.toolTip = key; day.accessibilityLabel = key; day.bezelStyle = NSBezelStyleRounded;
+            if ([key isEqual:self.day]) day.contentTintColor = NSColor.controlAccentColor;
+            else if (![key hasPrefix:[self.month substringToIndex:7]]) day.contentTintColor = NSColor.tertiaryLabelColor;
             [day registerForDraggedTypes:@[taskPasteboard]];
             day.drop = ^(NSNumber *ident,NSString *to){ [weak schedule:ident date:to]; };
             [row addArrangedSubview:day];
         }
         TXWide(left,row);
+        [row.heightAnchor constraintEqualToConstant:34].active = YES;
     }
     [left addArrangedSubview:TXLabel([self.day stringByAppendingString:@" 的待办"])];
     TXWide(left,[self table:selected columns:@[@[@"Title",@"任务",@240],@[@"Status",@"状态",@120]] task:YES]);
     TXRows *dayTasks = self.primary;
-    [right addArrangedSubview:TXLabel(@"安排交付日期")]; [right addArrangedSubview:TXLabel(@"拖到日期，或先选任务再点日期")];
+    NSTextField *queueHint = TXLabel(queue.count ? @"拖到日期，或先选任务再点日期" : @"暂无可排期的任务");
+    queueHint.textColor = NSColor.secondaryLabelColor;
+    [right addArrangedSubview:queueHint];
     TXWide(right,[self table:queue columns:@[@[@"Title",@"待安排任务",@236]] task:YES]);
     self.primary.draggableTasks = YES;
     [self.primary setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES]; self.boards = @[dayTasks,self.primary];
@@ -462,7 +572,7 @@ static NSWindow *workbenchWindow;
     return nil;
 }
 - (void)add:(id)sender {
-    if (self.tabs.selectedSegment == 4) [self editProject:nil]; else TXEditTask(@{});
+    if (self.tabs.selectedSegment == 4) [self editProject:nil]; else TXEditTask(@{@"CategoryID":self.categoryFilter ?: @0});
 }
 - (void)showProjects:(NSStackView *)parent {
     NSDictionary *p = [self project]; __weak TXWorkbench *weak = self;

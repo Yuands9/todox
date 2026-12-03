@@ -39,6 +39,11 @@ func (m *model) loadReleaseHistory(page int) {
 	m.workers.Go(func() {
 		target := fmt.Sprintf("%s?per_page=%d&page=%d", todoReleaseAPI, releaseHistoryPageSize, page)
 		releases, more, err := readTodoReleasePage(m.ctx, target)
+		if err != nil && page == 1 && m.ctx.Err() == nil {
+			if release, mirrorErr := readCNBTodoRelease(m.ctx, ""); mirrorErr == nil {
+				releases, more, err = []todoRelease{release}, false, nil
+			}
+		}
 		m.application.Post(func() {
 			if check != m.updateCheck {
 				return
@@ -76,8 +81,8 @@ func (m *model) releaseHistorySettings(c ui.C, form *settingsForm, compact bool)
 	check := m.updateCheck
 	heading := func() {
 		ui.Column(c.Part("heading")).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "更新日志").Bold().FontSize(16)
-			ui.Text(c, "当前版本 v"+todoVersion).Muted().FontSize(12)
+			ui.Text(c, "更新日志").FontSize(16).Bold()
+			ui.Text(c, "当前版本 v"+todoVersion).FontSize(12).Muted()
 		})
 	}
 	actions := func() {
@@ -87,22 +92,22 @@ func (m *model) releaseHistorySettings(c ui.C, form *settingsForm, compact bool)
 		} else if check != nil && check.download != nil {
 			label, icon = "查看下载进度", updateAvailableIcon
 		}
-		if !isPreviewBuild() && ui.Button(c.Part("check"), label).Icon(icon).Height(34).PadX(12).Radius(9).Shrink(0).Clicked() {
+		if !isPreviewBuild() && settingsPrimaryAction(c.Part("check"), label).Icon(icon).Height(34).Clicked() {
 			c.After(m.requestUpdateCheck)
 		}
-		if settingsLink(c.Part("github"), "GitHub Releases").Clicked() {
+		if ui.Button(c.Part("github"), "GitHub Releases").Icon(externalLinkIcon).Link().Height(32).Shrink(0).Clicked() {
 			c.After(func() { m.report(app.OpenURL(todoReleasesPage), "") })
 		}
 		const refreshLabel = "刷新更新日志"
-		if ui.Button(c.Part("refresh-history"), refreshLabel).Icon(refreshIcon).IconOnly().Secondary().
-			Size(34, 34).Radius(9).Shrink(0).Tooltip(refreshLabel).Disabled(check != nil && check.history.loading).Clicked() {
+		if ui.Button(c.Part("refresh-history"), refreshLabel).Icon(refreshIcon).IconOnly().Secondary().Size(34, 34).
+			Radius(9).Shrink(0).Tooltip(refreshLabel).Disabled(check != nil && check.history.loading).Clicked() {
 			c.After(func() { m.loadReleaseHistory(1) })
 		}
 	}
 	if compact {
 		ui.Column(c.Part("header")).FillWidth().Gap(7).Children(func() {
 			heading()
-			ui.Row(c.Part("actions")).FillWidth().Gap(7).Items(ui.Center).Children(actions)
+			ui.Flow(c.Part("actions")).FillWidth().Gap(7).Items(ui.Center).Children(actions)
 		})
 	} else {
 		ui.Row(c.Part("header")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
@@ -139,7 +144,7 @@ func (m *model) releaseHistorySettings(c ui.C, form *settingsForm, compact bool)
 	}
 	if next > 0 {
 		ui.Row(c.Part("pagination")).FillWidth().Justify(ui.Center).PadY(6).Children(func() {
-			if settingsAction(c.Part("more"), label).Icon(icon).Clicked() {
+			if settingsPrimaryAction(c.Part("more"), label).Icon(icon).Secondary().Height(34).Clicked() {
 				c.After(func() { m.loadReleaseHistory(next) })
 			}
 		})
@@ -192,8 +197,12 @@ func (m *model) releaseHistoryEntry(c ui.C, form *settingsForm, release todoRele
 			} else {
 				ui.Text(c, "此版本没有更新说明。").Muted().FontSize(12)
 			}
-			if settingsLink(c.Part("link"), "GitHub Release").Clicked() {
-				c.After(func() { m.report(app.OpenURL(todoReleasesPage+"/tag/"+url.PathEscape(release.Tag)), "") })
+			link := "GitHub Release"
+			if release.Mirror {
+				link = "CNB Release"
+			}
+			if settingsLink(c.Part("link"), link).Clicked() {
+				c.After(func() { m.report(app.OpenURL(release.pageURL()), "") })
 			}
 		})
 	})

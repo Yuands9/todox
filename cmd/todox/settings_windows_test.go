@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -13,6 +14,177 @@ import (
 	"github.com/vivaui/viva/ui"
 	"todox/internal/todo"
 )
+
+func TestStageSettingsAppliesEachChangeImmediately(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m := &model{store: store, theme: seriesTheme(false), settings: todo.DefaultSettings()}
+	settings := m.settings
+	settings.FocusMinutes++
+	if err := store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	m.reload()
+	initial := m.stages[0]
+	m.openSettings()
+	m.showSettingsSection(m.settingsDraft, settingsStages)
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.settingsView(c, false) }})
+	canvas := new(gfx.Canvas)
+	session, err := headless.Open(m.configureTaskWorkspace(page, canvas, app.Config{Width: 1040, Height: 680}), canvas, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		check(session.ClickLabel(label))
+	}
+	requireStages := func(names ...string) []todo.Stage {
+		t.Helper()
+		stages, err := store.Stages()
+		if err != nil || len(stages) != len(names) {
+			t.Fatalf("expected saved stages %v, got %+v, %v", names, stages, err)
+		}
+		for index, name := range names {
+			if stages[index].Name != name {
+				t.Fatalf("expected saved stages %v, got %+v", names, stages)
+			}
+		}
+		return stages
+	}
+	if _, err := session.Locate("button:保存设置"); err == nil {
+		t.Fatal("stage settings still have a separate save action")
+	}
+	click("button:新增阶段")
+	click("textfield:阶段名称")
+	check(session.Type("验收"))
+	click("button:确定")
+	created := requireStages(initial.Name, "验收")[1]
+	taskID, err := store.Save(todo.Task{Title: "待验收任务"}, time.Now())
+	check(err)
+	check(store.SetState(taskID, todo.Active, created.ID, time.Now()))
+	from, err := session.Locate("button:排序 验收")
+	check(err)
+	to, err := session.Locate("button:排序 进行中")
+	check(err)
+	x, y := to.Bounds.X+to.Bounds.Width/2, to.Bounds.Y+2
+	check(session.Press(from.Bounds.X+from.Bounds.Width/2, from.Bounds.Y+from.Bounds.Height/2))
+	check(session.Move(x, y))
+	check(session.Release(x, y))
+	requireStages("验收", initial.Name)
+	click("button:排序 验收")
+	check(session.Keys("down"))
+	requireStages(initial.Name, "验收")
+	check(session.Keys("up"))
+	requireStages("验收", initial.Name)
+	click("button:编辑 验收")
+	click("textfield:阶段名称")
+	check(session.Keys("cmd+a"))
+	check(session.Type(initial.Name))
+	click("button:确定")
+	if !session.HasText("阶段名称不能重复") {
+		t.Fatal("a rejected stage rename did not show its validation error")
+	}
+	requireStages("验收", initial.Name)
+	click("textfield:阶段名称")
+	check(session.Keys("cmd+a"))
+	check(session.Type("待验收"))
+	click("button:确定")
+	if saved := requireStages("待验收", initial.Name); saved[0].ID != created.ID || saved[1] != initial {
+		t.Fatalf("editing or sorting changed an existing stage ID: %+v", saved)
+	}
+	click("button:删除 待验收")
+	click("button:取消")
+	requireStages("待验收", initial.Name)
+	click("button:删除 待验收")
+	click("button:删除阶段")
+	requireStages(initial.Name)
+	task, err := store.Task(taskID)
+	check(err)
+	if task.StageID != initial.ID {
+		t.Fatalf("deleting a stage did not move its active task: %+v", task)
+	}
+	if len(m.stages) != 1 || m.stages[0] != initial || len(m.tasks) != 1 || m.tasks[0].StageID != initial.ID {
+		t.Fatalf("workbench did not refresh after deletion: stages=%+v tasks=%+v", m.stages, m.tasks)
+	}
+	savedSettings, err := store.Settings()
+	check(err)
+	if savedSettings.FocusMinutes != settings.FocusMinutes {
+		t.Fatal("editing stages overwrote other settings")
+	}
+	click("button:分类")
+	if !session.HasText("分类") || session.HasText("分类管理") {
+		t.Fatal("the category settings heading still uses its old name")
+	}
+}
+
+func TestSettingsActionsStayNearTheirControls(t *testing.T) {
+	m := &model{theme: seriesTheme(false), settings: todo.DefaultSettings()}
+	m.openSettings()
+	form := m.settingsDraft
+	form.section = settingsReminders
+	form.quietEnabled = true
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.settingsView(c, true) }})
+	const width, height = 410, 460
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: width, Height: height}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	bounds := func(label string) gfx.Rect {
+		t.Helper()
+		hit, err := session.Locate(label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hit.Bounds
+	}
+	before := bounds("button:保存设置")
+	if before.Bottom() >= bounds("button:增加专注分钟数").Y {
+		t.Fatalf("reminder save is outside its heading: %+v", before)
+	}
+	if err := session.Scroll(gfx.ScrollEvent{X: 180, Y: 300, DeltaY: 220}); err != nil {
+		t.Fatal(err)
+	}
+	if before != bounds("button:保存设置") {
+		t.Fatal("reminder heading action moved while scrolling the fields")
+	}
+	form.section = settingsStorage
+	form.keep = "12"
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Scroll(gfx.ScrollEvent{X: 185, Y: 350, DeltaY: 1800, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	backupSave, backupFrequency := bounds("button:保存备份设置"), bounds("combobox:备份频率")
+	if gap := backupFrequency.Y - backupSave.Bottom(); gap < 0 || gap > 60 {
+		t.Fatalf("backup save is detached from its fields: %+v, %+v", backupSave, backupFrequency)
+	}
+	form.section = settingsAI
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if bounds("button:新增配置").Bottom() >= 290 {
+		t.Fatal("adding a profile is detached from the AI heading")
+	}
+	form.aiEditing = true
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if bounds("button:保存配置").Bottom() >= bounds("textfield:配置名称").Y {
+		t.Fatal("saving a profile is detached from its heading")
+	}
+}
 
 func TestSavedAIKeyVisibilityAndCopy(t *testing.T) {
 	const testKey = "todox-test-key-123"

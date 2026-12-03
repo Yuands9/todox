@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -137,6 +138,7 @@ func quietEnd(settings todo.Settings, now time.Time) time.Time {
 
 func (m *model) notifyTask(task todo.Task, now time.Time) {
 	m.reminderTaskID = task.ID
+	m.reminderOccurrence = task.ReminderAt
 	m.nextReminderAttempt = now.Add(30 * time.Second)
 	if m.notification != nil {
 		m.notification.Close()
@@ -183,6 +185,12 @@ func (m *model) reminderBanner(c ui.C) {
 func (m *model) snooze(id int64) {
 	minutes := max(10, min(180, m.settings.SnoozeMinutes))
 	now := time.Now().Add(time.Duration(minutes) * time.Minute).Truncate(time.Minute)
+	if m.reminderTaskID == id && m.reminderOccurrence != 0 {
+		if m.report(m.store.SnoozeReminder(id, m.reminderOccurrence, now.Unix()), fmt.Sprintf("%d 分钟后再提醒", minutes)) {
+			m.refreshReminderTask(id)
+		}
+		return
+	}
 	m.setReminder(id, now, fmt.Sprintf("%d 分钟后再提醒", minutes))
 }
 
@@ -194,23 +202,26 @@ func (m *model) setReminder(id int64, at time.Time, message string) bool {
 	if !m.report(m.store.SetReminder(id, timestamp), message) {
 		return false
 	}
+	m.refreshReminderTask(id)
+	return true
+}
+
+func (m *model) refreshReminderTask(id int64) {
 	if m.reminderTaskID == id {
-		m.reminderTaskID = 0
+		m.reminderTaskID, m.reminderOccurrence = 0, 0
 		if m.notification != nil {
 			m.notification.Close()
 		}
 	}
-	if m.draft != nil && m.draft.task.ID == id {
-		m.draft.task.ReminderAt = timestamp
-		m.draft.remindAt = ""
-		if timestamp != 0 {
-			m.draft.remindAt = at.Format(todo.TimestampLayout)
+	if form := m.draft; form != nil && form.task.ID == id && form.remindAt == form.originalReminder &&
+		slices.Equal(form.otherReminders, form.originalOtherReminders) {
+		if task, err := m.store.Task(id); m.report(err, "") {
+			form.task.ReminderAt = task.ReminderAt
+			form.loadReminders(task)
 		}
-		m.draft.originalReminder = m.draft.remindAt
 	}
 	m.refreshTask(id)
 	m.reschedule()
-	return true
 }
 
 func backupDue(settings todo.Settings, now time.Time) time.Time {

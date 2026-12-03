@@ -213,9 +213,8 @@ func (m *model) taskList(c ui.C, compact bool) {
 		tasks = m.visibleTasks(filter, now)
 	}
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Pad(12).Gap(10).Children(func() {
-		ui.Row(c.Part("toolbar")).FillWidth().Height(taskHeaderHeight).Gap(5).Items(ui.Center).Children(func() {
+		ui.Row(c.Part("toolbar")).FillWidth().Height(taskHeaderHeight).Gap(12).Items(ui.Center).Children(func() {
 			m.workbenchTabs(c.Part("views"))
-			ui.Row(c).Grow(1)
 			if view == "项目" {
 				page := &m.projectPage
 				editing := page.edit != nil || page.phase != nil || page.advance || page.note
@@ -233,39 +232,66 @@ func (m *model) taskList(c ui.C, compact bool) {
 			m.projectContent(c.Part("projects"), now)
 			return
 		}
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			ui.TextField(c, &m.search, "搜索待办", "搜索标题、备注或来源").Grow(1).MinWidth(80)
-			m.sourceSelector(c.Key("source"), 104)
-			if view == "看板" || view == "日历" {
-				ui.Select(c.Key("filter"), &m.filter, filters, func(value string) string { return value }).Width(80).Label("状态")
-			}
-		})
 		if m.reminderTaskID != 0 {
 			m.reminderBanner(c)
 		}
-		ui.Row(c.Key(view)).FillWidth().Grow(1).MinHeight(0).Gap(12).Children(func() {
-			if view == "列表" {
+		ui.Row(c.Part("workspace")).FillWidth().Grow(1).MinHeight(0).Gap(12).Items(ui.Stretch).Children(func() {
+			if view == "列表" || view == "看板" {
 				m.listFilters(c.Key("filters"), now)
 			}
-			content := c.Key(view).Key(filter)
-			if view == "列表" || view == "记录" {
-				m.workspaceTaskRows(content, tasks, filter, view, now, false)
-				return
-			}
-			ui.Scroll(content).Grow(1).MinWidth(0).FillHeight().Gap(8).Children(func() {
-				switch view {
-				case "看板":
-					m.board(content, tasks)
-				case "日历":
-					m.calendar(content, tasks)
+			ui.Column(c.Part("results")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Gap(8).Children(func() {
+				m.workbenchTaskFilters(c.Part("task-filters"), view, filter, len(tasks))
+				content := c.Key(view).Key(filter).KeyInt(int(m.categoryFilter))
+				if view == "列表" || view == "记录" {
+					m.workspaceTaskRows(content, tasks, filter, view, now, false)
+					return
 				}
+				ui.Scroll(content).FillWidth().Grow(1).MinHeight(0).Gap(8).Children(func() {
+					switch view {
+					case "看板":
+						m.board(content, tasks)
+					case "日历":
+						m.calendar(content, tasks)
+					}
+				})
 			})
 		})
 	})
 }
 
+func (m *model) workbenchTaskFilters(c ui.C, view, filter string, count int) {
+	ui.Row(c).FillWidth().Height(42).Gap(12).Items(ui.Center).Children(func() {
+		switch view {
+		case "日历":
+			ui.Select(c.Part("category"), &m.filter, filters, func(value string) string { return value }).
+				Width(94).Height(38).Shrink(0).Label("状态")
+		case "记录":
+			m.listHeading(c.Part("heading"), "完成记录", count)
+		default:
+			title := filter
+			if category := m.category(m.categoryFilter); category.ID != 0 && filter == "全部" {
+				title = category.Name
+			}
+			m.listHeading(c.Part("heading"), title, count)
+		}
+		if (view == "日历" || view == "记录") && len(m.categories) > 0 {
+			m.categorySelect(c.Part("category-filter"), &m.categoryFilter, "全部分类").Width(116).Height(38).Shrink(0)
+		}
+		search := ui.TextField(c.Part("search"), &m.search, "搜索待办", "搜索待办…").Icon(settingsSearchIcon).
+			Grow(1).MinWidth(136).Height(40).FontSize(15).Radius(9).
+			Tooltip("搜索标题、备注、来源或拼音")
+		if m.search != "" && search.Action(closeIcon, "清除搜索").ActionClicked() {
+			c.After(func() {
+				m.search = ""
+				m.repaint()
+			})
+		}
+		m.sourceSelector(c.Part("source"), 110).Height(38).Shrink(0)
+	})
+}
+
 func (m *model) workbenchTabs(c ui.C) {
-	ui.Row(c).Height(34).Pad(3).Gap(3).Items(ui.Center).Radius(9).Background(m.theme.Card).
+	ui.Row(c).Grow(1).MinWidth(0).Height(48).Pad(4).Gap(4).Items(ui.Center).Radius(11).Background(m.theme.Card).
 		Border(1, m.theme.Border).Children(func() {
 		for _, view := range []struct {
 			label string
@@ -275,7 +301,7 @@ func (m *model) workbenchTabs(c ui.C) {
 			textColor, iconColor := m.theme.MutedForeground, m.theme.MutedForeground
 			item := c.Key(view.label)
 			id := ui.ID(item)
-			tab := ui.Row(item).Size(64, 28).Center().Gap(5).Radius(6).
+			tab := ui.Row(item).Width(88).Grow(1).MinWidth(0).Height(38).Center().Gap(7).Radius(8).
 				HitWith(id, view.label, gfx.HitOptions{Role: gfx.RoleTab, Selected: selected}).
 				Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
 			if selected {
@@ -283,8 +309,8 @@ func (m *model) workbenchTabs(c ui.C) {
 				textColor, iconColor = m.theme.SecondaryForeground, m.theme.Ring
 			}
 			tab.Children(func() {
-				ui.Icon(item, view.icon).Size(14, 14).Color(iconColor)
-				ui.Text(item, view.label).FontSize(13).Color(textColor)
+				ui.Icon(item, view.icon).Size(16, 16).Color(iconColor)
+				ui.Text(item, view.label).FontSize(15).Bold().Color(textColor)
 			})
 			if tab.Clicked() && !selected {
 				c.After(func() {
@@ -307,7 +333,8 @@ func (m *model) visibleTasks(filter string, now time.Time) []todo.Task {
 	}
 	phoneticQuery := strings.Join(strings.Fields(query), "")
 	for _, task := range m.tasks {
-		if !matchesFilter(task, filter, now) || (m.source != "" && m.source != "全部来源" && m.source != task.Source) {
+		if !matchesFilter(task, filter, now) || (m.source != "" && m.source != "全部来源" && m.source != task.Source) ||
+			(m.categoryFilter != 0 && task.CategoryID != m.categoryFilter) {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(task.Title+"\n"+task.Notes+"\n"+task.Source), query) && !strings.Contains(m.phonetic[task.ID], phoneticQuery) {
@@ -351,7 +378,7 @@ func (m *model) taskStateLabel(task todo.Task) string {
 }
 
 func (m *model) board(c ui.C, tasks []todo.Task) {
-	ui.Grid(c, 190).FillWidth().Gap(10).Children(func() {
+	ui.Flow(c).FillWidth().Gap(10).Children(func() {
 		m.boardColumn(c.Key("pending"), "未开始", tasks, func(task todo.Task) bool { return task.State == todo.Pending })
 		for i, stage := range m.stages {
 			m.boardColumn(c.KeyInt(int(stage.ID)), stage.Name, tasks, func(task todo.Task) bool {
@@ -364,7 +391,7 @@ func (m *model) board(c ui.C, tasks []todo.Task) {
 }
 
 func (m *model) boardColumn(c ui.C, title string, tasks []todo.Task, accept func(todo.Task) bool) {
-	ui.Column(c).FillWidth().Pad(8).Gap(6).Radius(10).Background(m.theme.Card).Children(func() {
+	ui.Column(c).Basis(190).Grow(1).MinWidth(0).Pad(8).Gap(6).Radius(10).Background(m.theme.Card).Children(func() {
 		filtered := slices.DeleteFunc(slices.Clone(tasks), func(task todo.Task) bool { return !accept(task) })
 		ui.Text(c, fmt.Sprintf("%s  %d", title, len(filtered))).Bold().Pad(4)
 		for _, task := range filtered {
@@ -391,24 +418,29 @@ func calendarFirstDay(month time.Time) time.Time {
 func (m *model) calendar(c ui.C, tasks []todo.Task) {
 	m.dragTaskIDs = make(map[gfx.ID]int64)
 	m.calendarTargets = make(map[gfx.ID]time.Time)
-	ui.Row(c).FillWidth().Gap(12).Items(ui.Start).Children(func() {
-		ui.Column(c.Key("month")).Grow(1).MinWidth(300).Gap(8).Children(func() {
-			m.monthCalendar(c.Key("month"), tasks)
+	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		ui.Row(c.Part("panels")).FillWidth().Gap(12).Items(ui.Stretch).Children(func() {
+			ui.Column(c.Part("month")).Grow(1).MinWidth(0).Gap(8).Pad(12).Radius(12).
+				Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+				m.monthCalendar(c.Part("month-grid"), tasks)
+			})
+			ui.Column(c.Part("queue")).Width(215).Shrink(0).Gap(8).Pad(12).Radius(12).
+				Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+				m.scheduleQueue(c.Part("schedule"), tasks)
+			})
 		})
-		ui.Column(c.Key("queue")).Width(215).Gap(7).Pad(9).Radius(12).Background(m.theme.Card).Children(func() {
-			m.scheduleQueue(c.Key("queue"), tasks)
-		})
+		m.calendarTasks(c.Part("day-tasks"), tasks)
 	})
 }
 
 func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 	month := monthStart(m.calendarMonth)
-	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-		if ui.Button(c, "上月").Outline().Small().Clicked() {
+	ui.Row(c.Part("month-header")).FillWidth().Height(36).Gap(8).Items(ui.Center).Children(func() {
+		if ui.Button(c.Part("previous"), "上月").Icon(backIcon).IconOnly().Outline().Size(36, 36).Tooltip("上月").Clicked() {
 			m.calendarMonth = month.AddDate(0, -1, 0)
 		}
-		ui.Text(c, month.Format("2006 年 01 月")).Grow(1).Bold().FontSize(16)
-		if ui.Button(c, "下月").Outline().Small().Clicked() {
+		ui.Text(c, month.Format("2006 年 01 月")).Grow(1).MinWidth(0).TextCenter().Bold().FontSize(17)
+		if ui.Button(c.Part("next"), "下月").Icon(nextIcon).IconOnly().Outline().Size(36, 36).Tooltip("下月").Clicked() {
 			m.calendarMonth = month.AddDate(0, 1, 0)
 		}
 	})
@@ -416,65 +448,104 @@ func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 	for _, task := range tasks {
 		counts[task.Due]++
 	}
-	ui.Column(c).FillWidth().Gap(4).Pad(8).Radius(12).Background(m.theme.Card).Children(func() {
-		ui.Row(c).FillWidth().Gap(4).Children(func() {
+	const cellGap = 4
+	today := time.Now().In(month.Location()).Format(todo.DateLayout)
+	selected := m.calendarDay.Format(todo.DateLayout)
+	ui.Column(c.Part("weeks")).FillWidth().Gap(cellGap).Children(func() {
+		ui.Row(c.Part("weekdays")).FillWidth().Gap(cellGap).Items(ui.Center).Height(26).Children(func() {
 			for _, label := range calendarWeekdays {
-				ui.Text(c, label).Grow(1).TextCenter().Muted()
+				ui.Text(c.Key(label), label).Basis(0).Grow(1).MinWidth(0).TextCenter().Muted().FontSize(13)
 			}
 		})
 		first := calendarFirstDay(month)
 		for week := range 6 {
-			ui.Row(c.KeyInt(week)).FillWidth().Gap(4).Children(func() {
+			ui.Row(c.KeyInt(week)).FillWidth().Gap(cellGap).Children(func() {
 				for day := range 7 {
 					date := first.AddDate(0, 0, week*7+day)
 					key := date.Format(todo.DateLayout)
 					dayContext := c.Key(key)
-					label := fmt.Sprint(date.Day())
-					if count := counts[key]; count != 0 {
-						label = fmt.Sprintf("%s · %d", label, count)
-					}
 					id := ui.ID(dayContext)
 					m.calendarTargets[id] = date
-					ui.Row(dayContext).Grow(1).MinWidth(28).Hit(id, key).DropTarget(&m.calendarDrag, nil, m.dropOnCalendar).Children(func() {
-						button := ui.Button(dayContext, label).FillWidth().Ghost().Small().Radius(gfx.RadiusFull)
-						if key == m.calendarDay.Format(todo.DateLayout) {
-							button.Secondary()
+					color, countColor, countFill := m.theme.Foreground, m.theme.MutedForeground, m.theme.Muted
+					cell := ui.Column(dayContext).Basis(0).Grow(1).MinWidth(0).Height(38).Items(ui.Center).Justify(ui.Center).
+						Gap(1).Radius(8).HitWith(id, key, gfx.HitOptions{Role: gfx.RoleButton, Selected: key == selected}).
+						Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring)).
+						DropTarget(&m.calendarDrag, nil, m.dropOnCalendar)
+					switch {
+					case key == selected:
+						cell.Background(m.theme.Secondary)
+						color, countColor, countFill = m.theme.SecondaryForeground, m.theme.SelectionForeground, m.theme.Selection
+					case key == today:
+						cell.Border(1, m.theme.Ring)
+						color = m.theme.Ring
+					case date.Month() != month.Month():
+						color = m.theme.MutedForeground
+					}
+					count, tooltip := counts[key], key
+					if count > 0 {
+						tooltip = fmt.Sprintf("%s · %d 项待办", key, count)
+					}
+					cell.Tooltip(tooltip)
+					cell.Children(func() {
+						ui.Text(dayContext, fmt.Sprint(date.Day())).FillWidth().TextCenter().FontSize(14).Bold().Color(color)
+						badge := ui.Row(dayContext.Part("count")).Height(14).Center()
+						if count > 0 {
+							badge.MinWidth(20).PadX(4).Radius(6).Background(countFill).Children(func() {
+								ui.Text(dayContext, fmt.Sprint(count)).FontSize(11).Color(countColor)
+							})
 						}
-						if button.Clicked() {
+					})
+					if cell.Clicked() {
+						c.After(func() {
 							m.calendarDay = date
 							if m.schedulingTaskID != 0 {
 								m.scheduleTask(m.schedulingTaskID, date)
 							}
-						}
-					})
+							m.repaint()
+						})
+					}
 				}
 			})
 		}
 	})
-	if m.schedulingTaskID != 0 {
-		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "点击日期，为选中的任务排期").Grow(1).Color(m.theme.Primary)
-			if ui.Button(c, "取消").Small().Ghost().Clicked() {
-				m.schedulingTaskID = 0
-			}
-		})
-	}
-	day := m.calendarDay.Format(todo.DateLayout)
-	ui.Text(c, day+" 的待办").Bold()
-	selected := slices.DeleteFunc(slices.Clone(tasks), func(task todo.Task) bool { return task.Due != day })
-	if len(selected) == 0 {
-		ui.Text(c, "当天没有排期").Muted()
-	} else {
-		for _, task := range selected {
-			m.taskCard(c.Key("scheduled").KeyInt(int(task.ID)), task, workbenchCards, true)
+}
+
+func (m *model) calendarTasks(c ui.C, tasks []todo.Task) {
+	ui.Column(c).FillWidth().Gap(8).Pad(12).Radius(12).
+		Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+		if m.schedulingTaskID != 0 {
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "点击日期，为选中的任务排期").Grow(1).Color(m.theme.Primary)
+				if ui.Button(c, "取消").Small().Ghost().Clicked() {
+					m.schedulingTaskID = 0
+				}
+			})
 		}
-	}
+		day := m.calendarDay.Format(todo.DateLayout)
+		ui.Text(c, day+" 的待办").Bold()
+		selected := slices.DeleteFunc(slices.Clone(tasks), func(task todo.Task) bool { return task.Due != day })
+		if len(selected) == 0 {
+			ui.Text(c, "当天没有排期").Muted()
+		} else {
+			for _, task := range selected {
+				m.taskCard(c.Key("scheduled").KeyInt(int(task.ID)), task, workbenchCards, true)
+			}
+		}
+	})
 }
 
 func (m *model) scheduleQueue(c ui.C, tasks []todo.Task) {
-	ui.Text(c, "安排交付日期").Bold()
-	ui.Text(c, "拖到日期，或依次点选").Muted().FontSize(12)
-	ui.Scroll(c).FillWidth().Height(250).Gap(5).Children(func() {
+	ui.Row(c.Part("heading")).FillWidth().Height(36).Items(ui.Center).Children(func() {
+		ui.Text(c, "安排交付日期").Bold().FontSize(16)
+	})
+	if !slices.ContainsFunc(tasks, func(task todo.Task) bool {
+		return task.State != todo.Done && !task.Archived
+	}) {
+		ui.Text(c.Part("empty"), "暂无可排期的任务").Muted().FontSize(13)
+		return
+	}
+	ui.Text(c.Part("hint"), "拖到日期，或先选任务再点日期").Muted().FontSize(12)
+	ui.Scroll(c.Part("tasks")).FillWidth().Grow(1).MinHeight(0).Gap(5).Scrollbars().Children(func() {
 		for _, task := range tasks {
 			if task.State == todo.Done || task.Archived {
 				continue
@@ -486,11 +557,15 @@ func (m *model) scheduleQueue(c ui.C, tasks []todo.Task) {
 			if m.schedulingTaskID == task.ID {
 				color = m.theme.Primary
 			}
-			box := ui.Row(row).FillWidth().Pad(8).Radius(8).Background(color).Hit(id, "安排 "+task.Title).DragSource(&m.calendarDrag)
+			box := ui.Row(row).FillWidth().Pad(8).Gap(7).Items(ui.Center).Radius(8).
+				Background(color).Hit(id, "安排 "+task.Title).DragSource(&m.calendarDrag)
 			if box.Clicked() {
 				m.schedulingTaskID = task.ID
 			}
 			box.Children(func() {
+				if category := m.category(task.CategoryID); category.ID != 0 {
+					categoryDot(row, category.Color, 7)
+				}
 				label := ui.Text(row, task.Title).Grow(1).Ellipsis()
 				if m.schedulingTaskID == task.ID {
 					label.Color(m.theme.PrimaryForeground)

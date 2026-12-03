@@ -56,6 +56,9 @@ type model struct {
 	phonetic                                map[int64]string
 	cards                                   [2]map[int64]*taskCardState
 	taskLists                               [2]*workspaceTaskList
+	listSidebarCollapsed                    bool
+	categories                              []todo.Category
+	categoryFilter                          int64
 	panelFiltersOpen                        bool
 	panelSearchOpen                         bool
 	quick                                   *taskDialog
@@ -78,6 +81,7 @@ type model struct {
 	captureBusy                             bool
 	notification                            *app.NotificationHandle
 	reminderTaskID                          int64
+	reminderOccurrence                      int64
 	nextReminderAttempt                     time.Time
 	backupBusy, restoring                   bool
 	restore                                 *todo.Restore
@@ -529,10 +533,19 @@ func (m *model) reload() {
 		m.fail(err)
 		return
 	}
+	categories, err := m.store.Categories()
+	if err != nil {
+		m.fail(err)
+		return
+	}
 	if !m.reloadProjects() {
 		return
 	}
 	m.tasks, m.stages = tasks, stages
+	m.categories = categories
+	if m.category(m.categoryFilter).ID == 0 {
+		m.categoryFilter = 0
+	}
 	taskIDs := make(map[int64]struct{}, len(tasks))
 	for _, task := range tasks {
 		taskIDs[task.ID] = struct{}{}

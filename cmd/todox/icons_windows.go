@@ -7,6 +7,17 @@ func toolbarIcon(commands ...gfx.PathCommand) gfx.Icon {
 }
 
 var (
+	collapseSidebarIcon = toolbarIcon(gfx.MoveTo(4, 4), gfx.LineTo(20, 4), gfx.LineTo(20, 20), gfx.LineTo(4, 20), gfx.LineTo(4, 4),
+		gfx.MoveTo(14, 4), gfx.LineTo(14, 20), gfx.MoveTo(10, 9), gfx.LineTo(7, 12), gfx.LineTo(10, 15))
+	expandSidebarIcon = toolbarIcon(gfx.MoveTo(4, 4), gfx.LineTo(20, 4), gfx.LineTo(20, 20), gfx.LineTo(4, 20), gfx.LineTo(4, 4),
+		gfx.MoveTo(14, 4), gfx.LineTo(14, 20), gfx.MoveTo(7, 9), gfx.LineTo(10, 12), gfx.LineTo(7, 15))
+	categoryIcon = toolbarIcon(gfx.MoveTo(3, 4), gfx.LineTo(11, 4), gfx.LineTo(21, 14), gfx.LineTo(13, 22),
+		gfx.LineTo(3, 12), gfx.LineTo(3, 4), gfx.MoveTo(7.5, 8.5), gfx.LineTo(8, 8.5))
+	settingsEditIcon = toolbarIcon(gfx.MoveTo(5, 15), gfx.LineTo(16, 4), gfx.LineTo(20, 8), gfx.LineTo(9, 19),
+		gfx.LineTo(4, 20), gfx.LineTo(5, 15), gfx.MoveTo(13, 7), gfx.LineTo(17, 11))
+	settingsGripIcon = toolbarIcon(gfx.MoveTo(9, 6), gfx.LineTo(9.5, 6), gfx.MoveTo(14, 6), gfx.LineTo(14.5, 6),
+		gfx.MoveTo(9, 12), gfx.LineTo(9.5, 12), gfx.MoveTo(14, 12), gfx.LineTo(14.5, 12),
+		gfx.MoveTo(9, 18), gfx.LineTo(9.5, 18), gfx.MoveTo(14, 18), gfx.LineTo(14.5, 18))
 	addIcon    = toolbarIcon(gfx.MoveTo(12, 5), gfx.LineTo(12, 19), gfx.MoveTo(5, 12), gfx.LineTo(19, 12))
 	checkIcon  = toolbarIcon(gfx.MoveTo(5, 12), gfx.LineTo(10, 17), gfx.LineTo(19, 7))
 	playIcon   = toolbarIcon(gfx.MoveTo(8, 4), gfx.LineTo(20, 12), gfx.LineTo(8, 20), gfx.LineTo(8, 4))

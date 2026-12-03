@@ -13,3 +13,4 @@ void TXBallDragged(void);
 void TXBallReleased(void);
 void TXTogglePanel(void);
 NSMenu *TXShellMenu(void);
+NSDictionary *TXResetShortcuts(void);

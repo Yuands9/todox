@@ -32,13 +32,13 @@ func (m *model) attachmentsView(c ui.C, form *taskForm) {
 				ui.Icon(card, attachmentIcon).Size(14, 14).Color(m.theme.MutedForeground)
 				ui.Text(card, attachment.Name).Grow(1).MinWidth(0).FontSize(12).Ellipsis().EllipsisTooltip(true)
 				if attachment.Size > 0 && isPictureAttachment(attachment) &&
-					ui.Button(card.Part("recognize"), "AI 识图").Ghost().Small().Disabled(form.aiRunning != nil).Clicked() {
+					ui.Button(card.Part("recognize"), "AI 识图").Outline().Small().Disabled(form.aiRunning != nil).Clicked() {
 					c.After(func() { m.organizePicture(form, attachment) })
 				}
-				if ui.Button(card.Part("save"), "另存").Ghost().Small().Clicked() {
+				if ui.Button(card.Part("save"), "另存").Outline().Small().Clicked() {
 					c.After(func() { m.saveAttachment(form, attachment) })
 				}
-				if ui.Button(card.Part("remove"), "移除").Ghost().Small().Clicked() {
+				if ui.Button(card.Part("remove"), "移除").Outline().Small().Clicked() {
 					c.After(func() { m.removeTaskAttachment(form, i) })
 				}
 			})

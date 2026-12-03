@@ -10,18 +10,28 @@
 @property(nonatomic,weak) TXEditor *editor;
 @end
 
+@interface TXEditorDateField : NSTextField
+@end
+@implementation TXEditorDateField
+- (void)mouseDown:(NSEvent *)event {
+    if (self.enabled) [self sendAction:self.action to:self.target];
+}
+@end
+
 @interface TXEditor : NSObject <NSWindowDelegate,NSTableViewDataSource,NSTableViewDelegate,NSTextFieldDelegate>
 @property TXEditorWindow *window;
 @property NSDictionary *task;
 @property NSArray *projects;
-@property NSTextField *titleField, *source, *due, *reminder, *scheduleLabel;
+@property NSTextField *titleField, *source, *due, *scheduleLabel;
 @property NSButton *applySchedule, *keepLiteral, *urgent, *aiButton;
-@property NSPopUpButton *repeat, *project, *phase;
+@property NSPopUpButton *repeat, *project, *phase, *category;
 @property NSScrollView *notes, *input;
 @property NSTabView *tabs;
 @property NSMutableArray<NSMutableDictionary *> *steps;
 @property NSMutableArray<NSDictionary *> *files;
-@property NSTableView *stepTable, *fileTable;
+@property NSTableView *stepTable, *fileTable, *reminderTable;
+@property NSMutableArray<NSNumber *> *reminderTimes;
+@property NSStackView *stateActions;
 @property NSURL *tempDirectory, *previewDirectory;
 @property NSDictionary *original;
 @property NSString *literalTitle;
@@ -37,6 +47,21 @@
 
 static TXEditor *editor;
 static NSString *const stamp = @"yyyy-MM-dd HH:mm";
+
+static NSArray *TXTaskReminderTimes(NSDictionary *task) {
+    if ([task[@"Reminders"] isKindOfClass:NSArray.class]) return task[@"Reminders"];
+    return [task[@"ReminderAt"] longLongValue] > 0 ? @[task[@"ReminderAt"]] : @[];
+}
+
+static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat height) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.title = title;
+    TXWide(page,box);
+    [box.heightAnchor constraintEqualToConstant:height].active = YES;
+    NSStackView *body = TXStack(YES,@[]);
+    TXFill(box.contentView,body,5);
+    return body;
+}
 
 @implementation TXEditorWindow
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
@@ -79,7 +104,7 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
     TXWide(body,row);
     [field setContentHuggingPriority:200 forOrientation:NSLayoutConstraintOrientationHorizontal];
 }
-- (NSTableView *)table:(NSString *)label container:(NSStackView *)body {
+- (NSTableView *)table:(NSString *)label container:(NSStackView *)body height:(CGFloat)height {
     NSTableView *table = [NSTableView new];
     table.accessibilityLabel = label;
     NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:label];
@@ -90,12 +115,13 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
     NSScrollView *scroll = [NSScrollView new];
     scroll.documentView = table; scroll.hasVerticalScroller = YES; scroll.borderType = NSBezelBorder;
     TXWide(body,scroll);
-    [scroll.heightAnchor constraintEqualToConstant:282].active = YES;
+    [scroll.heightAnchor constraintEqualToConstant:height].active = YES;
     return table;
 }
 - (instancetype)initWithTask:(NSDictionary *)task {
     if (!(self = [super init])) return nil;
     self.task = task;
+    self.reminderTimes = [TXTaskReminderTimes(task) mutableCopy];
     self.projects = TXItems(TXCall(@"projects",@{}));
     self.steps = [NSMutableArray new];
     for (NSDictionary *step in TXItems(task[@"Steps"])) [self.steps addObject:[step mutableCopy]];
@@ -126,31 +152,28 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
     self.notes = TXTextArea(task[@"Notes"],106,@"任务备注");
     TXWide(details,self.notes);
     self.source = TXField(task[@"Source"],@"来源（选填）"); [self row:@"来源" field:self.source in:details];
-    self.due = TXField(task[@"Due"],@"YYYY-MM-DD"); NSButton *pickDue = TXButton(@"选择…",self,@selector(pickDate:));
-    [self row:@"交付日期" field:TXStack(NO,@[self.due,pickDue]) in:details];
-    self.reminder = TXField([task[@"ReminderAt"] doubleValue] > 0 ? [TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:[task[@"ReminderAt"] doubleValue]]] : @"", @"YYYY-MM-DD HH:MM");
-    NSButton *pickReminder = TXButton(@"选择…",self,@selector(pickDate:)); pickReminder.tag = 1;
-    [self row:@"提醒时间" field:TXStack(NO,@[self.reminder,pickReminder]) in:details];
-    self.repeat = TXPopup(@[@"不重复",@"每天",@"每周"],nil,NULL);
-    [self.repeat selectItemAtIndex:[task[@"Repeat"] integerValue]];
+    self.category = TXPopup(@[],nil,NULL);
+    self.category.accessibilityLabel = @"任务分类";
+    TXItem(self.category,@"未分类",@0);
+    for (NSDictionary *category in TXItems(TXCall(@"categories",@{}))) TXCategoryMenuItem(self.category,category,category[@"ID"]);
+    TXSelect(self.category,task[@"CategoryID"] ?: @0);
+    [self row:@"任务分类" field:self.category in:details];
     self.urgent = [NSButton checkboxWithTitle:@"加急" target:nil action:NULL];
     self.urgent.state = [task[@"Urgent"] boolValue];
-    [self row:@"重复" field:TXStack(NO,@[self.repeat,self.urgent]) in:details];
+    [details addArrangedSubview:self.urgent];
     self.project = TXPopup(@[],self,@selector(projectChanged:)); TXItem(self.project,@"无项目",@0);
     for (NSDictionary *p in self.projects) TXItem(self.project,p[@"Name"],p[@"ID"]);
     TXSelect(self.project,task[@"ProjectID"] ?: @0);
     self.phase = TXPopup(@[],nil,NULL);
     [self projectChanged:nil]; TXSelect(self.phase,task[@"ProjectPhaseID"] ?: @0);
-    if ([task[@"ProjectFollowUp"] boolValue]) {
-        self.project.enabled = NO; self.phase.enabled = NO; self.repeat.enabled = NO; self.due.enabled = NO; pickDue.enabled = NO;
-    }
     [self row:@"项目归属" field:TXStack(NO,@[self.project,self.phase]) in:details];
+    [self buildSchedule:tabs];
 
     NSStackView *steps = [self tab:@"步骤" on:tabs];
-    self.stepTable = [self table:@"任务步骤" container:steps];
+    self.stepTable = [self table:@"任务步骤" container:steps height:282];
     [steps addArrangedSubview:TXStack(NO,@[TXButton(@"添加步骤",self,@selector(addStep:)),TXButton(@"移除步骤",self,@selector(removeStep:))])];
     NSStackView *files = [self tab:@"附件" on:tabs];
-    self.fileTable = [self table:@"任务附件" container:files];
+    self.fileTable = [self table:@"任务附件" container:files height:282];
     self.fileTable.target = self; self.fileTable.doubleAction = @selector(previewFile:);
     [files addArrangedSubview:TXStack(NO,@[TXButton(@"添加文件…",self,@selector(chooseFiles:)),TXButton(@"粘贴",self,@selector(paste:)),TXButton(@"预览",self,@selector(previewFile:)),TXButton(@"另存为…",self,@selector(exportFile:)),TXButton(@"移除",self,@selector(removeFile:))])];
     NSStackView *ai = [self tab:@"AI 整理" on:tabs];
@@ -159,18 +182,192 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
     [ai addArrangedSubview:TXLabel(@"留空时使用当前标题和备注。整理结果可以在保存前修改。")];
     self.aiButton = TXButton(@"发送并整理",self,@selector(organize:)); [ai addArrangedSubview:self.aiButton];
 
-    NSButton *save = TXButton(@"保存任务",self,@selector(save:)); save.keyEquivalent = @"s"; save.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    if ([task[@"ID"] longLongValue]) {
+        NSStackView *state = [self tab:@"状态" on:tabs];
+        self.stateActions = TXEditorGroup(state,@"当前状态",132);
+        [self refreshStateActions];
+        NSStackView *remove = TXEditorGroup(state,@"删除任务",60);
+        NSButton *delete = TXIconButton(@"删除任务…",@"trash",self,@selector(deleteTask:));
+        [remove addArrangedSubview:delete];
+    }
+
+    NSButton *save = TXIconButton(@"保存任务",@"checkmark",self,@selector(save:)); save.keyEquivalent = @"s"; save.keyEquivalentModifierMask = NSEventModifierFlagCommand;
     [root addArrangedSubview:TXStack(NO,@[save,TXButton(@"关闭",self,@selector(close:))])];
     [self updateParse]; self.original = [self values];
     [self.window center]; [self.window makeFirstResponder:self.titleField];
     return self;
 }
-- (void)pickDate:(NSButton *)sender {
-    BOOL reminder = sender.tag != 0;
-    NSTextField *field = reminder ? self.reminder : self.due;
-    NSDateFormatter *format = TXFormatter(reminder ? stamp : @"yyyy-MM-dd");
-    NSDate *date = TXPickDate(reminder ? @"提醒时间" : @"交付日期",[format dateFromString:field.stringValue],reminder);
-    if (date) { field.stringValue = [format stringFromDate:date]; [self updateParse]; }
+- (void)buildSchedule:(NSTabView *)tabs {
+    BOOL followUp = [self.task[@"ProjectFollowUp"] boolValue];
+    NSStackView *schedule = [self tab:@"排期" on:tabs];
+    self.due = [[TXEditorDateField alloc] initWithFrame:NSZeroRect];
+    self.due.stringValue = TXString(self.task[@"Due"]);
+    self.due.placeholderString = @"YYYY-MM-DD";
+    self.due.accessibilityLabel = @"交付日期";
+    self.due.target = self; self.due.action = @selector(pickDue:);
+    self.due.editable = NO;
+    self.due.bezeled = YES;
+    self.due.bezelStyle = NSTextFieldRoundedBezel;
+    self.repeat = TXPopup(@[@"不重复",@"每天",@"每周"],nil,NULL);
+    [self.repeat selectItemAtIndex:[self.task[@"Repeat"] integerValue]];
+    if (followUp) {
+        self.project.enabled = NO; self.phase.enabled = NO; self.repeat.enabled = NO;
+    } else {
+        NSStackView *due = TXEditorGroup(schedule,@"交付日期",121);
+        TXWide(due,TXStack(NO,@[self.due,TXIconButton(@"选择日期",@"calendar",self,@selector(pickDue:))]));
+        [self.due.widthAnchor constraintGreaterThanOrEqualToConstant:165].active = YES;
+        [self.due.heightAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
+        NSMutableArray *dates = [NSMutableArray new];
+        NSArray *labels = @[@"今天",@"明天",@"后天",@"一周后",@"两周后",@"清除日期"];
+        NSArray *offsets = @[@0,@1,@2,@7,@14,@(-1)];
+        for (NSUInteger i = 0; i < labels.count; i++) {
+            NSButton *option = TXButton(labels[i],self,@selector(quickDue:));
+            option.tag = [offsets[i] integerValue];
+            [dates addObject:option];
+        }
+        [due addArrangedSubview:TXStack(NO,dates)];
+        [self row:@"任务重复" field:self.repeat in:due];
+    }
+    NSStackView *reminders = TXEditorGroup(schedule,followUp ? @"跟进时间" : @"提醒时间",followUp ? 155 : 188);
+    self.reminderTable = [self table:@"提醒时间列表" container:reminders height:91];
+    NSButton *add = TXIconButton(followUp ? @"设置跟进时间" : @"添加提醒",@"plus",self,@selector(addReminder:));
+    [reminders addArrangedSubview:add];
+    if (!followUp) {
+        NSMutableArray *options = [NSMutableArray new];
+        for (NSString *label in @[@"15 分钟后",@"1 小时后",@"明天 09:00",@"后天 09:00"]) {
+            NSButton *option = TXButton(label,self,@selector(quickReminder:));
+            option.tag = (NSInteger)options.count;
+            [options addObject:option];
+        }
+        [reminders addArrangedSubview:TXStack(NO,options)];
+    }
+}
+- (void)pickDue:(id)sender {
+    NSDateFormatter *format = TXFormatter(@"yyyy-MM-dd");
+    NSDate *date = TXPickDate(@"交付日期",[format dateFromString:self.due.stringValue],NO);
+    if (date) { self.due.stringValue = [format stringFromDate:date]; [self updateParse]; }
+}
+- (void)quickDue:(NSButton *)sender {
+    if (sender.tag < 0) {
+        self.due.stringValue = @"";
+    } else {
+        NSDate *date = [NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitDay value:sender.tag toDate:NSDate.date options:0];
+        self.due.stringValue = [TXFormatter(@"yyyy-MM-dd") stringFromDate:date];
+    }
+    [self updateParse];
+}
+- (void)addReminder:(id)sender {
+    [self pickReminderAt:[self.task[@"ProjectFollowUp"] boolValue] && self.reminderTimes.count ? 0 : -1];
+}
+- (void)editReminder:(NSButton *)sender {
+    [self pickReminderAt:sender.tag];
+}
+- (void)pickReminderAt:(NSInteger)row {
+    NSDate *initial = row >= 0 ? [NSDate dateWithTimeIntervalSince1970:self.reminderTimes[row].doubleValue] : nil;
+    NSDate *date = TXPickDate(@"提醒时间",initial,YES);
+    if (!date) return;
+    if ([date timeIntervalSinceNow] <= 0 && ![date isEqualToDate:initial]) { TXWarn(@"提醒时间须晚于现在"); return; }
+    [self setReminderDate:date row:row];
+}
+- (void)quickReminder:(NSButton *)sender {
+    NSDate *now = NSDate.date;
+    if (sender.tag < 2) {
+        [self setReminderDate:[now dateByAddingTimeInterval:sender.tag == 0 ? 900 : 3600] row:-1];
+        return;
+    }
+    NSCalendar *calendar = NSCalendar.currentCalendar;
+    NSDate *day = [calendar dateByAddingUnit:NSCalendarUnitDay value:sender.tag-1 toDate:now options:0];
+    [self setReminderDate:[calendar dateBySettingHour:9 minute:0 second:0 ofDate:day options:0] row:-1];
+}
+- (void)setReminderDate:(NSDate *)date row:(NSInteger)row {
+    long long unixTime = (long long)date.timeIntervalSince1970;
+    NSNumber *at = @(unixTime-unixTime%60);
+    if (row >= 0) [self.reminderTimes removeObjectAtIndex:row];
+    if (![self.reminderTimes containsObject:at]) [self.reminderTimes addObject:at];
+    [self.reminderTimes sortUsingSelector:@selector(compare:)];
+    [self.reminderTable reloadData]; [self updateParse];
+}
+- (void)removeReminder:(NSButton *)sender {
+    NSInteger row = sender.tag;
+    if (row >= 0) { [self.reminderTimes removeObjectAtIndex:row]; [self.reminderTable reloadData]; [self updateParse]; }
+}
+- (void)refreshStateActions {
+    for (NSView *child in self.stateActions.arrangedSubviews) {
+        [self.stateActions removeArrangedSubview:child];
+        [child removeFromSuperview];
+    }
+    NSInteger state = [self.task[@"State"] integerValue];
+    BOOL archived = [self.task[@"Archived"] boolValue];
+    NSArray *stages = TXItems(TXCall(@"stages",@{}));
+    TXTaskStatusLine *status = [TXTaskStatusLine line];
+    [status showState:state detail:TXTaskDetail(self.task,stages)];
+    [self.stateActions addArrangedSubview:status];
+    if (!archived) {
+        NSMutableArray *actions = [NSMutableArray new];
+        NSInteger stage = -1;
+        for (NSInteger index = 0; index < (NSInteger)stages.count; index++) {
+            if ([stages[index][@"ID"] isEqual:self.task[@"StageID"]]) { stage = index; break; }
+        }
+        if (state == 0 || state == 3 || (state == 1 && stage + 1 < (NSInteger)stages.count)) {
+            NSString *title = state == 0 ? @"开始任务" : state == 3 ? @"恢复进行" : @"下一阶段";
+            NSInteger next = state == 1 ? stage + 1 : MAX(0,stage);
+            NSButton *advance = TXIconButton(title,@"arrow.right",self,@selector(changeState:));
+            advance.tag = 1;
+            NSNumber *stageID = next < (NSInteger)stages.count ? stages[next][@"ID"] : @0;
+            advance.identifier = stageID.stringValue;
+            [actions addObject:advance];
+        }
+        if (state == 1 || state == 2) {
+            NSInteger previous = state == 2 ? stage : stage - 1;
+            NSButton *back = TXIconButton(@"退回一步",@"arrow.uturn.backward",self,@selector(changeState:));
+            back.tag = previous < 0 ? 0 : 1;
+            NSNumber *stageID = previous < 0 ? @0 : stages[previous][@"ID"];
+            back.identifier = stageID.stringValue;
+            [actions addObject:back];
+        }
+        if (state != 2) {
+            NSButton *complete = TXIconButton(@"完成任务",@"checkmark",self,@selector(changeState:));
+            complete.tag = 2;
+            [actions addObject:complete];
+        }
+        if (state != 2 && state != 3) {
+            NSButton *pause = TXIconButton(@"搁置任务",@"pause",self,@selector(changeState:));
+            pause.tag = 3;
+            [actions addObject:pause];
+        }
+        [self.stateActions addArrangedSubview:TXStack(NO,actions)];
+    }
+    [self.stateActions addArrangedSubview:TXIconButton(archived ? @"取消归档" : @"归档任务",@"archivebox",self,@selector(toggleArchive:))];
+}
+- (void)changeState:(NSButton *)sender {
+    if (TXCall(@"state",@{@"id":self.task[@"ID"],@"state":@(sender.tag),@"stageID":@(sender.identifier.longLongValue)})) {
+        [self reloadTaskState];
+    }
+}
+- (void)toggleArchive:(id)sender {
+    if (TXCall(@"archive",@{@"id":self.task[@"ID"],@"archived":TXBool(![self.task[@"Archived"] boolValue])})) {
+        [self reloadTaskState];
+    }
+}
+- (void)reloadTaskState {
+    NSDictionary *latest = TXCall(@"task",@{@"id":self.task[@"ID"]});
+    if (!latest) return;
+    NSMutableDictionary *original = [self.task mutableCopy];
+    for (NSString *key in @[@"State",@"StageID",@"Archived"]) original[key] = latest[key];
+    self.task = original;
+    [self refreshStateActions];
+}
+- (void)deleteTask:(id)sender {
+    NSAlert *confirm = [NSAlert new];
+    confirm.alertStyle = NSAlertStyleWarning;
+    confirm.messageText = @"删除任务及其步骤和附件？";
+    [confirm addButtonWithTitle:@"取消"];
+    NSButton *remove = [confirm addButtonWithTitle:@"确认删除"];
+    remove.hasDestructiveAction = YES;
+    if ([confirm runModal] == NSAlertSecondButtonReturn && TXCall(@"delete",@{@"id":self.task[@"ID"]})) {
+        self.saving = YES;
+        [self.window close];
+    }
 }
 - (void)projectChanged:(id)sender {
     [self.phase removeAllItems]; TXItem(self.phase,@"整个项目",@0);
@@ -194,7 +391,7 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
         NSDictionary *entry = TXCall(@"parse",@{@"text":title});
         NSMutableArray *parts = [NSMutableArray new];
         if (TXString(entry[@"Due"]).length && !self.due.stringValue.length) [parts addObject:[@"交付 " stringByAppendingString:entry[@"Due"]]];
-        if ([entry[@"ReminderAt"] doubleValue] && !self.reminder.stringValue.length) {
+        if ([entry[@"ReminderAt"] doubleValue] && !self.reminderTimes.count) {
             [parts addObject:[TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:[entry[@"ReminderAt"] doubleValue]]]];
         }
         if (parts.count) {
@@ -208,13 +405,27 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
     if (!self.parsed) return;
     self.titleField.stringValue = self.parsed[@"Title"];
     if (!self.due.stringValue.length) self.due.stringValue = TXString(self.parsed[@"Due"]);
-    if (!self.reminder.stringValue.length && [self.parsed[@"ReminderAt"] doubleValue])
-        self.reminder.stringValue = [TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:[self.parsed[@"ReminderAt"] doubleValue]]];
+    if (!self.reminderTimes.count && [self.parsed[@"ReminderAt"] longLongValue]) {
+        [self.reminderTimes addObject:self.parsed[@"ReminderAt"]];
+        [self.reminderTable reloadData];
+    }
     [self updateParse];
 }
 - (void)keepTitle:(id)sender { self.literalTitle = self.titleField.stringValue; [self updateParse]; }
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return table == self.stepTable ? self.steps.count : self.files.count; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    if ([table.accessibilityLabel isEqual:@"提醒时间列表"]) return self.reminderTimes.count;
+    return table == self.stepTable ? self.steps.count : self.files.count;
+}
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    if ([table.accessibilityLabel isEqual:@"提醒时间列表"]) {
+        NSString *value = [TXFormatter(stamp) stringFromDate:[NSDate dateWithTimeIntervalSince1970:self.reminderTimes[row].doubleValue]];
+        NSButton *edit = TXIconButton(value,@"clock",self,@selector(editReminder:));
+        edit.tag = row;
+        if ([self.task[@"ProjectFollowUp"] boolValue]) return edit;
+        NSButton *remove = TXIconButton(@"移除",@"minus",self,@selector(removeReminder:));
+        remove.tag = row;
+        return TXStack(NO,@[edit,remove]);
+    }
     if (table == self.stepTable) {
         NSDictionary *step = self.steps[row];
         NSButton *done = [NSButton checkboxWithTitle:@"" target:self action:@selector(stepDone:)];
@@ -397,8 +608,9 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
 }
 - (NSDictionary *)values {
     return @{@"Title":self.titleField.stringValue,@"Notes":[((NSTextView *)self.notes.documentView).string copy],
-        @"Source":self.source.stringValue,@"Due":self.due.stringValue,@"reminder":self.reminder.stringValue,
+        @"Source":self.source.stringValue,@"Due":self.due.stringValue,@"Reminders":[self.reminderTimes copy],
         @"Repeat":@(self.repeat.indexOfSelectedItem),@"Urgent":TXBool(self.urgent.state==NSControlStateValueOn),
+        @"CategoryID":self.category.selectedItem.representedObject ?: @0,
         @"ProjectID":self.project.selectedItem.representedObject ?: @0,@"ProjectPhaseID":self.phase.selectedItem.representedObject ?: @0,
         @"Steps":[[NSArray alloc] initWithArray:self.steps copyItems:YES],@"files":[self.files copy]};
 }
@@ -406,12 +618,7 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
     [self.window makeFirstResponder:nil];
     [self updateParse]; if (self.parsed) [self applyDate:nil];
     NSMutableDictionary *task = [self.task mutableCopy];
-    [task addEntriesFromDictionary:[self values]]; [task removeObjectsForKeys:@[@"reminder",@"files"]];
-    NSString *r = self.reminder.stringValue;
-    NSDateFormatter *formatter = TXFormatter(stamp);
-    NSDate *at = r.length ? [formatter dateFromString:r] : nil;
-    if (r.length && (!at || ![[formatter stringFromDate:at] isEqual:r])) { TXWarn(@"提醒时间格式应为 YYYY-MM-DD HH:MM"); return; }
-    task[@"ReminderAt"] = @((long long)at.timeIntervalSince1970);
+    [task addEntriesFromDictionary:[self values]]; [task removeObjectForKey:@"files"];
     NSMutableArray *kept = [NSMutableArray new], *paths = [NSMutableArray new];
     for (NSDictionary *f in self.files) {
         if (f[@"path"]) [paths addObject:f[@"path"]]; else [kept addObject:f];
@@ -421,10 +628,10 @@ static NSString *const stamp = @"yyyy-MM-dd HH:mm";
         // List actions can update the same task while this editor is open.
         NSDictionary *latest = TXCall(@"task",@{@"id":task[@"ID"]});
         if (!latest) return;
-        for (NSString *key in @[@"Urgent",@"Due"]) {
+        for (NSString *key in @[@"Urgent",@"Due",@"CategoryID"]) {
             if (latest[key] && [task[key] isEqual:self.original[key]]) task[key] = latest[key];
         }
-        if ([r isEqual:self.original[@"reminder"]]) task[@"ReminderAt"] = latest[@"ReminderAt"] ?: @0;
+        if ([task[@"Reminders"] isEqual:self.original[@"Reminders"]]) task[@"Reminders"] = TXTaskReminderTimes(latest);
         NSMutableDictionary *statuses = [NSMutableDictionary new];
         for (NSDictionary *step in TXItems(latest[@"Steps"])) if (step[@"Position"]) statuses[step[@"Position"]] = step[@"Done"];
         NSMutableDictionary *originalDone = [NSMutableDictionary new];

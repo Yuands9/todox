@@ -70,6 +70,41 @@ func TestShortcutSettingsRecordsAndAppliesBindings(t *testing.T) {
 		m.settings.CaptureHotkey != "Ctrl+Alt+Y" || m.stopShortcut == nil || m.stopCapture == nil {
 		t.Fatal("canceling did not keep the saved shortcuts available")
 	}
+
+	check(session.ClickLabel("button:Ctrl+Alt+Y"))
+	check(session.ClickLabel("button:清除"))
+	defaults := todoSettingsDefaults()
+	captureDefault, err := parseShortcut(defaults.CaptureHotkey)
+	check(err)
+	releaseDefault, err := app.RegisterGlobalShortcut(captureDefault, func() {})
+	check(err)
+	defer releaseDefault()
+	check(session.ClickLabel("button:恢复默认快捷键"))
+	current, err := store.Settings()
+	check(err)
+	if m.problem == "" || current.Hotkey != saved.Hotkey || current.CaptureHotkey != "" ||
+		m.settings.Hotkey != saved.Hotkey || m.settings.CaptureHotkey != "" || m.stopShortcut == nil || m.stopCapture != nil {
+		t.Fatalf("a blocked default shortcut did not roll back the reset: %+v, %q", current, m.problem)
+	}
+	releaseDefault()
+	check(session.ClickLabel("button:恢复默认快捷键"))
+	current, err = store.Settings()
+	check(err)
+	if current.Hotkey != defaults.Hotkey || current.CaptureHotkey != defaults.CaptureHotkey ||
+		m.stopShortcut == nil || m.stopCapture == nil {
+		t.Fatalf("the page action did not restore and activate both defaults: %+v", current)
+	}
+
+	previewBefore := todoPreview
+	defer func() { todoPreview = previewBefore }()
+	todoPreview = "1"
+	check(session.Frame())
+	check(session.ClickLabel("button:恢复默认快捷键"))
+	current, err = store.Settings()
+	check(err)
+	if current.Hotkey != "" || current.CaptureHotkey != "" || m.stopShortcut != nil || m.stopCapture != nil {
+		t.Fatalf("restoring preview defaults did not release the global shortcuts: %+v", current)
+	}
 }
 
 func TestReminderValuePickersUseClicksAndWheel(t *testing.T) {

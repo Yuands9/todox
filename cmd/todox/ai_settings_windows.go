@@ -64,11 +64,11 @@ func credentialAccount(profile todo.AIProfile) string {
 func (m *model) aiSettings(c ui.C, form *settingsForm, compact bool) {
 	if form.aiRemove == "profile" {
 		m.settingRow(c.Part("remove"), "删除模型配置？", "将移除「"+form.aiProfile.Name+"」和当前接口的本地凭据。", true, func() {
-			ui.Row(c.Part("remove-actions")).Gap(8).Items(ui.Center).Children(func() {
+			settingsActions(c.Part("remove-actions")).Children(func() {
 				if settingsAction(c.Part("cancel"), "取消删除").Clicked() {
 					c.After(func() { form.aiRemove = ""; m.repaint() })
 				}
-				if ui.Button(c.Part("confirm"), "确认删除配置").Destructive().Height(34).Clicked() {
+				if settingsPrimaryAction(c.Part("confirm"), "确认删除配置").Destructive().Clicked() {
 					c.After(func() { m.removeAIProfile(form) })
 				}
 			})
@@ -79,15 +79,9 @@ func (m *model) aiSettings(c ui.C, form *settingsForm, compact bool) {
 		m.aiProfileSettings(c, form, compact)
 		return
 	}
-	ui.Row(c.Part("model-heading")).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-		ui.Text(c, "模型配置").Bold().FontSize(18).Grow(1)
-		if ui.Button(c.Part("new"), "新增配置").Icon(addIcon).Height(34).Radius(9).Clicked() {
-			c.After(func() { m.editAIProfile(form, todo.AIProfile{Provider: "custom", Protocol: organize.Chat}) })
-		}
-	})
 	profiles, active := m.settings.ModelProfiles(), m.settings.ModelProfile()
 	if len(profiles) == 0 {
-		m.settingRow(c.Part("empty"), "AI 整理", "添加服务商配置后，即可把文字或截图整理成待办草稿。", false, func() {})
+		m.settingRow(c.Part("empty"), "还没有模型配置", "添加服务商配置后，即可把文字或截图整理成待办草稿。", true, func() {})
 	}
 	for _, profile := range profiles {
 		m.aiProfileCard(c.Part("model").Key(profile.ID), form, profile, profile.ID == active.ID, compact)
@@ -95,7 +89,7 @@ func (m *model) aiSettings(c ui.C, form *settingsForm, compact bool) {
 }
 
 func (m *model) aiProfileCard(c ui.C, form *settingsForm, profile todo.AIProfile, active, compact bool) {
-	border, background := m.theme.Border, m.theme.Background
+	border, background := m.theme.Border, m.theme.Card
 	tint := m.theme.Ring
 	tint.Alpha = .14
 	if active {
@@ -120,37 +114,35 @@ func (m *model) aiProfileCard(c ui.C, form *settingsForm, profile todo.AIProfile
 		})
 	}
 	actions := func() {
-		if !active && ui.Button(c.Part("activate"), "设为默认").Ghost().Height(30).Clicked() {
+		if !active && settingsAction(c.Part("activate"), "设为默认").Small().Height(32).Clicked() {
 			c.After(func() { m.saveAIProfiles(m.settings.ModelProfiles(), profile.ID, "已切换默认模型") })
 		}
-		if ui.Button(c.Part("edit"), "编辑").Ghost().Height(30).Clicked() {
+		if settingsAction(c.Part("edit"), "编辑").Small().Height(32).Clicked() {
 			c.After(func() { m.editAIProfile(form, profile) })
 		}
-		if ui.Button(c.Part("remove"), "删除").Outline().Height(30).Clicked() {
+		if settingsAction(c.Part("remove"), "删除").Small().Height(32).Clicked() {
 			c.After(func() { form.aiProfile, form.aiRemove = profile, "profile"; m.repaint() })
 		}
 	}
 	if compact {
-		ui.Column(c).FillWidth().Pad(10).Gap(6).Radius(13).Border(1, border).Background(background).Children(func() {
+		m.settingsCard(c).Border(1, border).Background(background).Children(func() {
 			ui.Row(c.Part("summary")).FillWidth().Gap(9).Items(ui.Center).Children(summary)
 			ui.Row(c.Part("actions")).FillWidth().Gap(4).Justify(ui.End).Children(actions)
 		})
 		return
 	}
-	ui.Row(c).FillWidth().Height(66).PadX(12).Gap(10).Items(ui.Center).Radius(13).Border(1, border).Background(background).Children(func() {
+	ui.Row(c).FillWidth().Height(66).PadX(12).Gap(10).Items(ui.Center).Radius(12).Border(1, border).Background(background).Children(func() {
 		summary()
 		actions()
 	})
 }
 
-func (m *model) aiProfileSettings(c ui.C, form *settingsForm, compact bool) {
-	profile, busy := &form.aiProfile, form.aiProbe != nil
-	cli := organize.IsCLI(profile.Provider)
+func (m *model) aiProfileHeading(c ui.C, form *settingsForm) {
 	title := "编辑模型配置"
-	if profile.ID == "" {
+	if form.aiProfile.ID == "" {
 		title = "新增模型配置"
 	}
-	ui.Row(c.Part("edit-heading")).FillWidth().Height(39).Gap(6).Items(ui.Center).Children(func() {
+	ui.Row(c.Part("edit-heading")).FillWidth().Height(39).Gap(6).Shrink(0).Items(ui.Center).Children(func() {
 		if ui.Button(c.Part("back"), "返回模型配置").Icon(backIcon).IconOnly().Ghost().Size(32, 32).Clicked() {
 			c.After(func() {
 				if form.aiDirty() {
@@ -162,46 +154,56 @@ func (m *model) aiProfileSettings(c ui.C, form *settingsForm, compact bool) {
 			})
 		}
 		ui.Text(c, title).Grow(1).MinWidth(0).Ellipsis().FontSize(21).Bold()
-		if busy {
+		if form.aiProbe != nil {
 			if settingsAction(c.Part("stop"), "停止检测").Clicked() {
 				c.After(func() { m.stopAISettingsProbe(form); form.aiStatus = "已停止检测"; m.repaint() })
 			}
-		} else if ui.Button(c.Part("save"), "保存配置").Height(34).Radius(9).Disabled(profile.ID != "" && !form.aiDirty()).Clicked() {
+			return
+		}
+		if settingsPrimaryAction(c.Part("save"), "保存配置").Icon(checkIcon).Disabled(form.aiProfile.ID != "" && !form.aiDirty()).Clicked() {
 			c.After(func() { m.saveAISettings(form) })
 		}
 	})
-	m.aiFieldRow(c.Part("name"), "配置名称", compact, func() {
-		ui.TextField(c, &profile.Name, "配置名称", "新配置").FillWidth().Height(36).Disabled(busy)
-	})
-	m.aiFieldRow(c.Part("provider"), "服务商", compact, func() { m.aiProviderPicker(c, form, busy, compact) })
-	if cli {
-		m.aiFieldRow(c.Part("cli-path"), "CLI 路径", compact, func() {
-			ui.TextField(c, &profile.CLIPath, "CLI 路径", "留空自动查找已安装的 CLI").FillWidth().Height(36).Disabled(busy)
+}
+
+func (m *model) aiProfileSettings(c ui.C, form *settingsForm, compact bool) {
+	profile, busy := &form.aiProfile, form.aiProbe != nil
+	cli := organize.IsCLI(profile.Provider)
+	m.settingsCard(c.Part("configuration")).Children(func() {
+		m.aiFieldRow(c.Part("name"), "配置名称", compact, func() {
+			ui.TextField(c, &profile.Name, "配置名称", "新配置").FillWidth().Height(36).Disabled(busy)
 		})
-	} else {
-		m.aiFieldRow(c.Part("key"), "API 密钥", compact, func() { m.aiKeyField(c, form, busy) })
-		m.aiFieldRow(c.Part("endpoint"), "接口基址", compact, func() {
-			if ui.TextField(c, &profile.Endpoint, "接口基址", "https://example.com/v1").FillWidth().Height(36).Disabled(busy).Changed() {
-				form.aiModels = nil
-				if form.secret.ReadOnly && !form.matchesSavedAIKey() {
-					form.hideAIKey()
+		m.aiFieldRow(c.Part("provider"), "服务商", compact, func() { m.aiProviderPicker(c, form, busy, compact) })
+		if cli {
+			m.aiFieldRow(c.Part("cli-path"), "CLI 路径", compact, func() {
+				ui.TextField(c, &profile.CLIPath, "CLI 路径", "留空自动查找已安装的 CLI").FillWidth().Height(36).Disabled(busy)
+			})
+		} else {
+			m.aiFieldRow(c.Part("key"), "API 密钥", compact, func() { m.aiKeyField(c, form, busy) })
+			m.aiFieldRow(c.Part("endpoint"), "接口基址", compact, func() {
+				if ui.TextField(c, &profile.Endpoint, "接口基址", "https://example.com/v1").FillWidth().Height(36).Disabled(busy).Changed() {
+					form.aiModels = nil
+					if form.secret.ReadOnly && !form.matchesSavedAIKey() {
+						form.hideAIKey()
+					}
 				}
+			})
+		}
+		m.aiFieldRow(c.Part("model"), "默认模型", compact, func() { m.aiModelField(c, form, cli, busy) })
+	})
+	if !cli {
+		m.settingsCard(c.Part("advanced-card")).Children(func() {
+			icon := nextIcon
+			if form.aiAdvanced {
+				icon = downIcon
+			}
+			if settingsAction(c.Part("advanced-toggle"), "高级设置").Icon(icon).Disabled(busy).Clicked() {
+				form.aiAdvanced = !form.aiAdvanced
+			}
+			if form.aiAdvanced {
+				m.aiAdvancedSettings(c.Part("advanced"), form, compact, busy)
 			}
 		})
-	}
-	m.aiFieldRow(c.Part("model"), "默认模型", compact, func() { m.aiModelField(c, form, cli, busy) })
-	if !cli {
-		ui.Row(c.Part("divider")).FillWidth().Height(1).Background(m.theme.Border)
-		icon := nextIcon
-		if form.aiAdvanced {
-			icon = downIcon
-		}
-		if ui.Button(c.Part("advanced-toggle"), "高级设置").Ghost().Icon(icon).Height(31).Disabled(busy).Clicked() {
-			form.aiAdvanced = !form.aiAdvanced
-		}
-		if form.aiAdvanced {
-			m.aiAdvancedSettings(c.Part("advanced"), form, compact, busy)
-		}
 	}
 	if ui.Modal(c.Part("discard"), &form.aiDiscard, "放弃未保存的模型配置？", ui.ModalSpec{Width: 360}, nil, func() {
 		if settingsAction(c.Part("continue"), "继续编辑").Clicked() {

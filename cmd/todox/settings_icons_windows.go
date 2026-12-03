@@ -3,6 +3,8 @@ package main
 import "github.com/vivaui/viva/gfx"
 
 var (
+	settingsBackIcon = toolbarIcon(gfx.MoveTo(19, 12), gfx.LineTo(5, 12),
+		gfx.MoveTo(11, 6), gfx.LineTo(5, 12), gfx.LineTo(11, 18))
 	filterIcon = toolbarIcon(gfx.MoveTo(3, 5), gfx.LineTo(21, 5), gfx.LineTo(14, 13),
 		gfx.LineTo(14, 19), gfx.LineTo(10, 21), gfx.LineTo(10, 13), gfx.LineTo(3, 5))
 	sparkleIcon = toolbarIcon(gfx.MoveTo(10, 3), gfx.QuadTo(11, 10, 17, 11), gfx.QuadTo(11, 12, 10, 19),

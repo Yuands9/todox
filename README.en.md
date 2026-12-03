@@ -20,7 +20,7 @@
 The links above follow the latest GitHub release. The CNB mirror uses the same filenames. The app interface is in Simplified Chinese. This guide includes the Chinese menu labels where they help you find a setting. [CNB mirror](https://cnb.cool/yuands9/todox/-/releases) · [GitHub release history](https://github.com/Yuands9/todox/releases)
 
 - **Windows.** Double-click `TodoX.exe` to run it. If you downloaded the ZIP, extract it first. To check for updates, open 设置 → 更新 (Settings → Updates).
-- **Mac.** Check your chip under Apple menu → About This Mac. Extract the matching ZIP, drag `TodoX.app` into Applications, then open it. The release uses an ad-hoc signature and has not been notarized by Apple. If macOS reports that it cannot verify the developer, confirm that you downloaded the app from this project's release page before choosing Open Anyway in System Settings → Privacy & Security. The updater in 设置 → 版本 (Settings → Version) checks the download size, SHA-256 digest, bundle identifier and code signature.
+- **Mac.** Check your chip under Apple menu → About This Mac. Extract the matching ZIP, drag `TodoX.app` into Applications, then open it. The release uses an ad-hoc signature and has not been notarized by Apple. If macOS reports that it cannot verify the developer, confirm that you downloaded the app from this project's release page before choosing Open Anyway in System Settings → Privacy & Security. The updater in 设置 → 更新 (Settings → Updates) checks the download size, SHA-256 digest, bundle identifier and code signature.
 - **Preview.** The preview can run alongside the stable app. Each keeps its own tasks and settings. The floating ball and global shortcuts start disabled in the preview. You can turn them on in Settings.
 
 ## Capture your first task
@@ -33,7 +33,7 @@ Press the new-task shortcut and type a title. To try Chinese quick entry, enter 
 | Capture selected text from another app | `Ctrl+Alt+Y` | `Control+Option+Y` |
 | Paste text or a screenshot into the task editor | `Ctrl+V` | `Command+V` |
 
-Change the global shortcuts in 设置 → 通用 (Settings → General). On a Mac, grant TodoX access under Privacy & Security → Accessibility to capture text from apps that expose their selection. Allow TodoX to send notifications if you want system reminders.
+Change or reset global shortcuts in 设置 → 快捷键 (Settings → Shortcuts). Configure launch at login in 设置 → 通用 (Settings → General). On a Mac, grant TodoX access under Privacy & Security → Accessibility to capture text from apps that expose their selection. Allow TodoX to send notifications if you want system reminders.
 
 ## Tasks and projects
 
@@ -59,7 +59,7 @@ Change the global shortcuts in 设置 → 通用 (Settings → General). On a Ma
 
 Use a backup ZIP exported from TodoX to move tasks, projects, steps, attachments and settings between computers, including between Windows and Mac.
 
-1. On the source computer, export a backup ZIP from 设置 → 存储管理 (Windows) or 设置 → 存储 (Mac).
+1. On the source computer, export a backup ZIP from 设置 → 存储管理 (Settings → Storage).
 2. Copy the backup to the destination computer and choose Restore on the same settings page. Restoring replaces the destination's data. TodoX first makes a backup of the existing database.
 3. If you use AI, re-enter your API keys and custom request headers on the destination computer. Windows stores these credentials in Credential Manager. Mac uses the login keychain. For a CLI model, install the corresponding command on the new machine and enter its full path in AI settings if needed.
 

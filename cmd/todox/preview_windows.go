@@ -274,6 +274,7 @@ func (m *model) previewView(c ui.C) {
 }
 
 func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinutes int64) {
+	category := m.category(task.CategoryID)
 	selected := m.previewMenu != nil && m.previewMenu.taskID == task.ID
 	row := ui.Column(c).FillWidth().Grow(1).MinWidth(0).PadX(8).Justify(ui.Center).Radius(7)
 	if selected {
@@ -281,11 +282,17 @@ func (m *model) previewTaskCard(c ui.C, task todo.Task, now time.Time, focusMinu
 	}
 	row.Children(func() {
 		ui.Row(c.Part("title-line")).FillWidth().Height(20).Gap(4).Items(ui.Center).Children(func() {
+			if category.ID != 0 {
+				categoryDot(c.Part("category"), category.Color, 8)
+			}
 			if task.Urgent {
 				ui.Icon(c.Part("urgent"), urgentIcon).Size(11, 11).Color(m.theme.Danger)
 			}
 			title := ui.Text(c.Part("title"), task.Title).Grow(1).MinWidth(0).FontSize(13).Ellipsis().EllipsisTooltip(true).
 				Hit(ui.ID(c.Part("open")), task.Title).Hover(ui.Look{}.Color(m.theme.Ring))
+			if category.ID != 0 {
+				title.Tooltip(task.Title + " · " + category.Name)
+			}
 			if title.Clicked() {
 				c.After(func() { m.openCardTask(task.ID, previewCards, "内容") })
 			}

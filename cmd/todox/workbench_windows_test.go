@@ -14,7 +14,7 @@ import (
 )
 
 func TestTaskPrimaryButtonsAlign(t *testing.T) {
-	for _, width := range []int{660, 410} {
+	for _, width := range []int{1480, 970, 660, 410} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部"}
 			page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
@@ -36,6 +36,20 @@ func TestTaskPrimaryButtonsAlign(t *testing.T) {
 				return gfx.Rect{}
 			}
 			create := buttonBounds("新建任务")
+			if width != 410 {
+				first := buttonBounds("列表")
+				previous := first
+				for _, name := range []string{"看板", "日历", "记录", "项目"} {
+					tab := buttonBounds(name)
+					if tab.Width < first.Width-1 || tab.Width > first.Width+1 || tab.X-previous.Right() > 5 {
+						t.Fatalf("navigation did not divide its width evenly: %+v and %+v", previous, tab)
+					}
+					previous = tab
+				}
+				if gap := create.X - previous.Right(); gap < 15 || gap > 17 {
+					t.Fatalf("navigation did not fill the available width: gap=%g", gap)
+				}
+			}
 			if err := session.ClickLabel("新建任务"); err != nil {
 				t.Fatal(err)
 			}
@@ -43,6 +57,342 @@ func TestTaskPrimaryButtonsAlign(t *testing.T) {
 				t.Fatalf("create and save are not aligned: create %+v, save %+v", create, save)
 			}
 		})
+	}
+}
+
+func TestWorkbenchSearchStaysBetweenCategoryAndSource(t *testing.T) {
+	for _, width := range []int{660, 1040, 1480} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部", tasks: []todo.Task{
+				{ID: 1, Title: "整理周报", Source: "工作"},
+				{ID: 2, Title: "归档发票", Source: "生活"},
+			}}
+			page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+			height := 560
+			if width == 660 {
+				height = 460
+			}
+			session, err := headless.Open(ui.Configure(page, app.Config{Width: width, Height: height}), nil, headless.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+
+			bounds := func(name string) gfx.Rect {
+				t.Helper()
+				hit, err := session.Locate(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return hit.Bounds
+			}
+			sidebar := bounds("今日 0 项")
+			if sidebar.Width < 150 || sidebar.Height < 42 {
+				t.Fatalf("sidebar category does not have the expected hit area: %+v", sidebar)
+			}
+			search := bounds("textfield:搜索待办")
+			source := bounds("combobox:来源")
+			if search.X <= sidebar.Right() || search.Right() >= source.X ||
+				search.Bottom() <= source.Y || source.Bottom() <= search.Y ||
+				search.Width < 136 || search.Height < 38 ||
+				source.Right() != float32(width)-toolRailWidth-12 {
+				t.Fatalf("search row does not fit between category and source: sidebar=%+v search=%+v source=%+v", sidebar, search, source)
+			}
+			var categoryHeading, visibleStatus bool
+			for _, label := range session.Snapshot().Labels {
+				if label.Value == "待办分类" {
+					t.Fatal("sidebar still has a category heading")
+				}
+				if label.Value == "全部" && label.Bounds.X > sidebar.Right() && label.Bounds.Right() < search.X &&
+					label.Bounds.Y < search.Bottom() && label.Bounds.Bottom() > search.Y {
+					categoryHeading = true
+				}
+				if label.Value == "就绪" && label.Bounds.Bottom() <= float32(height) {
+					visibleStatus = true
+				}
+			}
+			if !categoryHeading {
+				t.Fatal("the selected category is missing from the search row")
+			}
+			if !visibleStatus {
+				t.Fatal("the sidebar layout pushed the status bar out of the workspace")
+			}
+
+			for _, action := range []func() error{
+				func() error { return session.ClickLabel("textfield:搜索待办") },
+				func() error { return session.Type("周报") },
+				session.Frame,
+			} {
+				if err := action(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !session.HasText("整理周报") || session.HasText("归档发票") {
+				t.Fatal("search did not filter the visible task list")
+			}
+			if err := session.ClickLabel("button:清除搜索"); err != nil {
+				t.Fatal(err)
+			}
+			if err := session.Frame(); err != nil {
+				t.Fatal(err)
+			}
+			if m.search != "" || !session.HasText("归档发票") {
+				t.Fatal("clearing search did not restore the visible task list")
+			}
+			if width == 660 {
+				if err := session.Scroll(gfx.ScrollEvent{X: sidebar.X + 20, Y: sidebar.Y + 20, DeltaY: 240}); err != nil {
+					t.Fatal(err)
+				}
+				if err := session.ClickLabel("归档 0 项"); err != nil {
+					t.Fatal(err)
+				}
+				if m.filter != "归档" {
+					t.Fatal("archive category is unreachable in the short workspace")
+				}
+			}
+		})
+	}
+}
+
+func TestWorkbenchSidebarCollapseKeepsCategories(t *testing.T) {
+	m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部", tasks: []todo.Task{
+		{ID: 1, Title: "准备演示", State: todo.Active},
+		{ID: 2, Title: "整理素材", State: todo.Pending},
+	}}
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 960, Height: 620}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	bounds := func(label string) gfx.Rect {
+		t.Helper()
+		hit, err := session.Locate(label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hit.Bounds
+	}
+	const category = "进行中 1 项"
+	expandedWidth := bounds(category).Width
+	expandedSearch := bounds("textfield:搜索待办")
+	if bounds("button:收起侧栏").Y <= bounds(category).Bottom() {
+		t.Fatal("the sidebar toggle must stay below the scrollable filters")
+	}
+	if err := session.ClickLabel("button:收起侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	if collapsedWidth := bounds(category).Width; collapsedWidth >= expandedWidth || collapsedWidth < 36 {
+		t.Fatalf("unexpected collapsed category width: %g (expanded %g)", collapsedWidth, expandedWidth)
+	}
+	if collapsedSearch := bounds("textfield:搜索待办"); collapsedSearch.X >= expandedSearch.X || collapsedSearch.Width <= expandedSearch.Width {
+		t.Fatalf("collapsed sidebar did not free room for the task list: %+v", collapsedSearch)
+	}
+	if err := session.ClickLabel(category); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("button:展开侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	if bounds(category).Width != expandedWidth || m.filter != "进行中" || !session.HasText("准备演示") || session.HasText("整理素材") {
+		t.Fatalf("expanding the sidebar did not preserve the selected category: %q", m.filter)
+	}
+}
+
+func TestTaskCategoryCanBeCreatedAssignedAndFiltered(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	taskID, err := store.Save(todo.Task{Title: "整理原型"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(todo.Task{Title: "准备会议"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := &model{store: store, theme: seriesTheme(false), settings: todo.DefaultSettings(), tab: "列表", filter: "全部"}
+	m.reload()
+	m.openSettings()
+	m.showSettingsSection(m.settingsDraft, settingsCategories)
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 1180, Height: 850}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("button:新增分类")
+	click("textfield:分类名称")
+	if err := session.Type("设计事项"); err != nil {
+		t.Fatal(err)
+	}
+	click("button:青色")
+	click("button:保存分类")
+	if len(m.categories) != 4 || m.categories[3].Name != "设计事项" || m.categories[3].Color != 0x318C96 {
+		t.Fatalf("category name or color was not saved: %+v", m.categories)
+	}
+	click("button:返回")
+	click("整理原型")
+	click("combobox:任务分类")
+	click("option:设计事项")
+	click("button:保存任务")
+	task, err := store.Task(taskID)
+	if err != nil || task.CategoryID != m.categories[3].ID {
+		t.Fatalf("task did not keep its selected category: %+v, %v", task, err)
+	}
+	click("button:收起侧栏")
+	click("分类 设计事项 1 项")
+	if !session.HasText("整理原型") || session.HasText("准备会议") {
+		t.Fatal("collapsed sidebar did not filter the task list by category")
+	}
+	click("tab:看板")
+	if !session.HasText("整理原型") || session.HasText("准备会议") || !session.HasText("设计事项") {
+		t.Fatal("the board did not keep the category filter and task marker")
+	}
+	collapsed, err := session.Locate("整理原型")
+	if err != nil {
+		t.Fatal(err)
+	}
+	click("button:展开侧栏")
+	expanded, err := session.Locate("整理原型")
+	if err != nil || collapsed.Bounds.Width <= expanded.Bounds.Width {
+		t.Fatalf("the board should use the space freed by collapsing the sidebar: collapsed=%+v expanded=%+v err=%v", collapsed.Bounds, expanded.Bounds, err)
+	}
+	m.openSettings()
+	m.showSettingsSection(m.settingsDraft, settingsCategories)
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	click("button:删除 设计事项")
+	click("button:删除分类")
+	task, err = store.Task(taskID)
+	if err != nil || task.CategoryID != 0 || m.categoryFilter != 0 {
+		t.Fatalf("deleting the category should clear the assignment and filter: task=%+v filter=%d err=%v", task, m.categoryFilter, err)
+	}
+}
+
+func TestCategorySidebarFollowsDragOrderAndVisibility(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m := &model{store: store, theme: seriesTheme(false), settings: todo.DefaultSettings(), tab: "列表", filter: "全部"}
+	m.reload()
+	work := m.categories[0]
+	taskID, err := store.Save(todo.Task{Title: "整理周报", CategoryID: work.ID}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.reload()
+	settings := func() {
+		m.openSettings()
+		m.showSettingsSection(m.settingsDraft, settingsCategories)
+	}
+	settings()
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+	canvas := new(gfx.Canvas)
+	session, err := headless.Open(m.configureTaskWorkspace(page, canvas, app.Config{Width: 1040, Height: 840}), canvas, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	bounds := func(label string) gfx.Rect {
+		t.Helper()
+		hit, err := session.Locate(label)
+		check(err)
+		return hit.Bounds
+	}
+	from, to := bounds("button:排序 工作"), bounds("button:排序 学习")
+	if from.X <= bounds("button:从侧栏隐藏 工作").Right() {
+		t.Fatal("the sort handle should appear after the visibility button")
+	}
+	check(session.ClickLabel("textfield:搜索设置"))
+	check(session.Move(from.X+from.Width/2, from.Y+from.Height/2))
+	check(session.Keys("down"))
+	if m.categories[0].ID != work.ID {
+		t.Fatal("hovering over a sort handle took arrow keys from the search field")
+	}
+	check(session.ClickLabel("button:分类"))
+	check(session.Move(from.X+from.Width/2, from.Y+from.Height/2))
+	check(session.Keys("down"))
+	if m.categories[1].ID != work.ID {
+		t.Fatalf("Down did not move the category under the pointer: %+v", m.categories)
+	}
+	check(session.Keys("up"))
+	if m.categories[0].ID != work.ID {
+		t.Fatalf("Up did not follow the moved category: %+v", m.categories)
+	}
+	x, y := to.X+to.Width/2, to.Y+to.Height-2
+	check(session.Press(from.X+from.Width/2, from.Y+from.Height/2))
+	check(session.Move(x, y))
+	check(session.Release(x, y))
+	if m.categories[2].ID != work.ID {
+		t.Fatalf("drag did not move 工作 below 学习: %+v", m.categories)
+	}
+	check(session.ClickLabel("button:从侧栏隐藏 工作"))
+	check(session.ClickLabel("button:返回"))
+	if _, err := session.Locate("分类 工作 1 项"); err == nil {
+		t.Fatal("hidden category is still in the sidebar")
+	}
+	if !session.HasText("整理周报") || !session.HasText("工作") || m.category(work.ID).Color != work.Color {
+		t.Fatal("hidden category lost its task card marker")
+	}
+	check(session.ClickLabel("整理周报"))
+	check(session.ClickLabel("combobox:任务分类"))
+	check(session.ClickLabel("option:工作"))
+	check(session.ClickLabel("button:保存任务"))
+	task, err := store.Task(taskID)
+	check(err)
+	if task.CategoryID != work.ID {
+		t.Fatalf("hidden category was lost after editing: %+v", task)
+	}
+	settings()
+	check(session.Frame())
+	check(session.ClickLabel("button:在侧栏显示 工作"))
+	check(session.ClickLabel("button:返回"))
+	if bounds("分类 工作 1 项").Y <= bounds("分类 学习 0 项").Y {
+		t.Fatal("the sidebar did not restore the category at its saved position")
+	}
+}
+
+func TestSettingsBackReturnsToPreviousWorkspace(t *testing.T) {
+	m := &model{theme: seriesTheme(false), tab: "看板", filter: "全部"}
+	m.openSettings()
+	m.settingsDraft.section = settingsGeneral
+	m.settingsDraft.startupLoaded = true
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) {
+		m.page(c, false)
+	}})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 960, Height: 620}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if _, err := session.Locate("switch:开机自启"); err != nil {
+		t.Fatal(err)
+	}
+	if session.HasText("返回") {
+		t.Fatal("the settings back button still renders a text label")
+	}
+	if err := session.ClickLabel("button:返回"); err != nil {
+		t.Fatal(err)
+	}
+	if m.settingsDraft != nil || m.tab != "看板" {
+		t.Fatalf("settings back did not return to the previous view: section=%q", m.tab)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,17 +13,28 @@ import (
 	"github.com/vivaui/viva/ui"
 	uimarkdown "github.com/vivaui/viva/ui/markdown"
 	"todox/internal/desktop"
+	"todox/internal/organize"
 	"todox/internal/todo"
 )
+
+const settingsContentWidth = 1020
 
 var credentialService = todoAppName() + " AI"
 
 var zipFilter = []app.FileFilter{{Name: "TodoX 备份", Pattern: "*.zip"}}
 
 type settingsForm struct {
+	startupLoaded, startupEnabled     bool
+	startupError                      error
 	section                           string
 	value                             todo.Settings
-	stages                            []todo.Stage
+	stageList                         ui.ListState
+	stageEditor                       stageSettingsEdit
+	categoryEdit                      *todo.Category
+	categoryList                      ui.ListState
+	categoryDelete                    int64
+	categoryDialog                    bool
+	categoryProblem                   string
 	focusMinutes, snoozeMinutes, keep string
 	query, secret, aiHeaders          ui.Field
 	shortcut                          shortcutRecorder
@@ -55,6 +65,7 @@ const (
 	settingsStorage    = "存储管理"
 	settingsShortcuts  = "快捷键"
 	settingsStages     = "阶段"
+	settingsCategories = "分类"
 	settingsReminders  = "提醒"
 	settingsAI         = "AI"
 	settingsUpdate     = "更新"
@@ -65,12 +76,13 @@ var settingSections = []struct {
 	name, topics string
 	icon         gfx.Icon
 }{
-	{settingsGeneral, "任务排序、交付时间、添加时间、加急", settingsIcon},
+	{settingsGeneral, "开机自启、登录启动、任务排序、交付时间、添加时间、加急", settingsIcon},
 	{settingsAppearance, "颜色主题、深色、浅色、跟随系统", themeIcon},
 	{settingsBall, "显示桌面浮球、找回浮球、浮球位置、透明度、贴边隐藏、材质、眼睛、表情、经典、月白", ballSettingsIcon},
 	{settingsStorage, "数据目录、占用空间、导出备份、恢复、自动备份", storageIcon},
 	{settingsShortcuts, "快捷键、快速新增、整理选中文字、Ctrl、Alt", shortcutIcon},
-	{settingsStages, "任务阶段、进行中、看板", stepsIcon},
+	{settingsStages, "任务阶段、进行中、看板、排序", stepsIcon},
+	{settingsCategories, "任务分类、颜色、标签、排序、显示、隐藏", categoryIcon},
 	{settingsReminders, "任务提醒、稍后提醒、免打扰、番茄钟、专注", clockIcon},
 	{settingsAI, "服务商、模型、API Key、密钥、AI 整理", modelIcon},
 	{settingsUpdate, "更新下载源、CNB、版本历史、检查更新、自动检查、GitHub、发布", updateAvailableIcon},
@@ -82,7 +94,7 @@ func (m *model) openSettings() {
 		return
 	}
 	m.cancelShortcutRecording(m.settingsDraft)
-	form := &settingsForm{section: settingsAppearance, value: m.settings, stages: slices.Clone(m.stages),
+	form := &settingsForm{section: settingsAppearance, value: m.settings,
 		focusMinutes: strconv.Itoa(m.settings.FocusMinutes), snoozeMinutes: strconv.Itoa(m.settings.SnoozeMinutes), keep: strconv.Itoa(m.settings.BackupKeep),
 		quietEnabled: m.settings.QuietStart != "" || m.settings.QuietEnd != ""}
 	form.secret.Secure = true
@@ -163,22 +175,18 @@ func (m *model) settingsView(c ui.C, compact bool) {
 	}
 	ui.Column(c).Fill().MinHeight(0).Pad(4).Gap(8).Background(m.theme.Card).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Height(44).PadX(10).Gap(8).Items(ui.Center).Children(func() {
-			ui.Icon(c, settingsIcon).Size(19, 19).Color(m.theme.MutedForeground)
-			ui.Text(c, "设置").Grow(1).Bold().FontSize(20)
-			if query == "" && (form.section == settingsStages || form.section == settingsReminders) {
-				if settingsAction(c.Part("save"), "保存设置").Clicked() {
-					c.After(func() { m.saveSettings(form) })
+			backLabel := "返回"
+			if task := form.aiReturnTask; task != nil {
+				backLabel = "返回任务"
+				if task.task.ID == 0 {
+					backLabel = "返回新建任务"
 				}
 			}
-			if task := form.aiReturnTask; task != nil {
-				label := "返回新建任务"
-				if task.task.ID != 0 {
-					label = "返回任务"
-				}
-				if ui.Button(c.Part("return-task"), label).Icon(backIcon).Secondary().Small().Clicked() {
-					c.After(m.requestCloseSettings)
-				}
-			} else {
+			if ui.Button(c.Part("back"), backLabel).Icon(settingsBackIcon).IconOnly().Ghost().Size(34, 34).Tooltip("返回上一步 · Esc").Clicked() {
+				c.After(m.requestCloseSettings)
+			}
+			ui.Text(c, "设置").Grow(1).Bold().FontSize(20)
+			if form.aiReturnTask == nil {
 				if ui.Button(c, "关闭设置").Icon(closeIcon).IconOnly().Ghost().Size(34, 34).Tooltip("关闭设置 · Esc").Clicked() {
 					c.After(m.requestCloseSettings)
 				}
@@ -200,31 +208,90 @@ func (m *model) settingsView(c ui.C, compact bool) {
 			if compact {
 				padding = 10
 			}
+			align := ui.Center
+			if title == settingsUpdate {
+				align = ui.Start
+			}
 			ui.Column(c.Part("content")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Pad(padding).Gap(9).
-				Radius(m.theme.Metrics.RadiusSurface).Background(m.theme.Background).Clip().Children(func() {
-				if !aiDetail {
-					ui.Row(c.Part("search-bar")).FillWidth().MaxWidth(1020).Height(36).PadX(10).Gap(5).
-						Items(ui.Center).Radius(10).Background(m.theme.Card).Children(func() {
-						ui.Icon(c, settingsSearchIcon).Size(16, 16).Color(m.theme.MutedForeground)
-						if ui.TextFieldBase(c.Part("search"), &form.query, "搜索设置", "搜索设置").Grow(1).MinWidth(0).Height(32).Changed() &&
-							form.shortcut.action != noShortcut {
-							c.After(func() { m.cancelShortcutRecording(form) })
-						}
-					})
-					ui.Text(c.Part("section-title"), title).FontSize(21).Bold().Height(30)
+				Items(align).Radius(m.theme.Metrics.RadiusSurface).Background(m.theme.Background).Clip().Children(func() {
+				m.settingsContent(c.Part("page"), form, title, query, compact, aiDetail)
+			})
+		})
+	})
+}
+
+func (m *model) settingsContent(c ui.C, form *settingsForm, title, query string, compact, aiDetail bool) {
+	ui.Column(c).FillWidth().MaxWidth(settingsContentWidth).Grow(1).MinHeight(0).Gap(10).Children(func() {
+		if !aiDetail {
+			ui.Row(c.Part("search-bar")).FillWidth().Height(36).PadX(10).Gap(5).Shrink(0).
+				Items(ui.Center).Radius(9).Background(m.theme.Card).Border(1, m.theme.Border).Children(func() {
+				ui.Icon(c, settingsSearchIcon).Size(16, 16).Color(m.theme.MutedForeground)
+				if ui.TextFieldBase(c.Part("search"), &form.query, "搜索设置", "搜索设置").Grow(1).MinWidth(0).Height(32).Changed() &&
+					form.shortcut.action != noShortcut {
+					c.After(func() { m.cancelShortcutRecording(form) })
 				}
-				ui.Scroll(c.Part("options").Key(title)).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
-					ui.Column(c.Part("options-body")).FillWidth().MaxWidth(1020).PadRight(4).Gap(12).Children(func() {
-						if query != "" {
-							m.settingsSearch(c.Part("results"), form, query, compact)
-							return
-						}
-						m.settingsSection(c.Key(form.section), form, compact)
-					})
+			})
+			headingHeight := float32(36)
+			if title == settingsUpdate {
+				headingHeight = 30
+			}
+			ui.Row(c.Part("section-heading")).FillWidth().Height(headingHeight).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c.Part("section-title"), title).FontSize(21).Bold().Grow(1).MinWidth(0).Ellipsis()
+				if query == "" {
+					m.settingsHeadingAction(c.Part("section-action"), form)
+				}
+			})
+		} else if form.aiRemove != "profile" {
+			m.aiProfileHeading(c.Part("profile-heading"), form)
+		}
+		ui.Column(c.Part("section")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			if query == "" {
+				switch form.section {
+				case settingsStages:
+					m.stageSettings(c.Part("stages"), form)
+					return
+				case settingsCategories:
+					m.categorySettings(c.Part("categories"), form)
+					return
+				}
+			}
+			ui.Scroll(c.Part("options").Key(title)).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
+				body := ui.Column(c.Part("options-body")).FillWidth().Gap(10)
+				if title == settingsUpdate {
+					body.PadRight(4).Gap(12)
+				}
+				body.Children(func() {
+					if query != "" {
+						m.settingsSearch(c.Part("results"), form, query, compact)
+						return
+					}
+					m.settingsSection(c.Key(form.section), form, compact)
 				})
 			})
 		})
 	})
+}
+
+func (m *model) settingsHeadingAction(c ui.C, form *settingsForm) {
+	switch form.section {
+	case settingsStages:
+		if settingsAction(c, "新增阶段").Icon(addIcon).Clicked() {
+			form.stageEditor = stageSettingsEdit{index: -1, open: true}
+		}
+	case settingsCategories:
+		if settingsAction(c, "新增分类").Icon(addIcon).Clicked() {
+			form.categoryEdit, form.categoryDelete = &todo.Category{Color: todo.DefaultCategoryColor}, 0
+			form.categoryDialog, form.categoryProblem = true, ""
+		}
+	case settingsReminders:
+		if settingsPrimaryAction(c, "保存设置").Icon(checkIcon).Disabled(m.restoring).Clicked() {
+			c.After(func() { m.saveReminderSettings(form) })
+		}
+	case settingsAI:
+		if settingsPrimaryAction(c, "新增配置").Icon(addIcon).Clicked() {
+			c.After(func() { m.editAIProfile(form, todo.AIProfile{Provider: "custom", Protocol: organize.Chat}) })
+		}
+	}
 }
 
 func (m *model) settingsNavigation(c ui.C, form *settingsForm, compact bool) {
@@ -239,10 +306,25 @@ func (m *model) settingsNavigation(c ui.C, form *settingsForm, compact bool) {
 			row.Background(m.theme.Secondary)
 		}
 		row.HitWith(ui.ID(item), section.name, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected}).
-			Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
+			Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
 		row.Children(func() {
-			ui.Icon(item, section.icon).Size(15, 15).Color(m.theme.MutedForeground)
-			label := ui.Text(item, section.name).FontSize(14).MinWidth(0).Ellipsis()
+			iconColor, textColor := m.theme.MutedForeground, m.theme.Foreground
+			iconSize := float32(22)
+			if compact {
+				iconSize = 16
+			}
+			icon := ui.Row(item.Part("icon")).Size(iconSize, iconSize).Shrink(0).Center().Radius(5)
+			if selected {
+				iconColor, textColor = m.theme.Ring, m.theme.SecondaryForeground
+				icon.Background(iconColor.WithAlpha(.16))
+			}
+			icon.Children(func() {
+				ui.Icon(item, section.icon).Size(16, 16).Color(iconColor)
+			})
+			label := ui.Text(item, section.name).FontSize(14).Color(textColor).MinWidth(0).Ellipsis()
+			if selected {
+				label.Weight(gfx.WeightSemibold)
+			}
 			if compact {
 				label.FontSize(12)
 			}
@@ -284,8 +366,6 @@ func (m *model) settingsSection(c ui.C, form *settingsForm, compact bool) {
 		m.storageSettings(c, form, compact)
 	case settingsShortcuts:
 		m.shortcutSettings(c.Part("shortcuts"), form)
-	case settingsStages:
-		m.settingRow(c.Part("stages"), "自定义进行中阶段", "阶段用于看板分栏，以及任务的开始和推进。", true, func() { m.stagesView(c, form) })
 	case settingsReminders:
 		m.reminderSettings(c, form)
 	case settingsAI:
@@ -299,28 +379,48 @@ func (m *model) settingsSection(c ui.C, form *settingsForm, compact bool) {
 
 func (m *model) settingRow(c ui.C, title, description string, stacked bool, control func()) {
 	contents := func() {
-		ui.Column(c.Part("label")).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, title).FontSize(14).Bold().MinWidth(0).Ellipsis()
-			if description != "" {
-				ui.Wrap(c, description).FillWidth().FontSize(12).Muted()
-			}
-		})
+		settingsCardHeading(c.Part("label"), title, description)
 		control()
 	}
 	if stacked {
-		ui.Column(c).FillWidth().Pad(14).Gap(9).Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(contents)
+		m.settingsCard(c).Children(contents)
 		return
 	}
-	ui.Row(c).FillWidth().PadX(14).PadY(8).Gap(16).Items(ui.Center).Radius(12).
-		Border(1, m.theme.Border).Background(m.theme.Background).Children(contents)
+	ui.Row(c).FillWidth().PadX(12).PadY(10).Gap(16).Items(ui.Center).Radius(12).
+		Border(1, m.theme.Border).Background(m.theme.Card).Children(contents)
+}
+
+func (m *model) settingsCard(c ui.C) ui.Box {
+	return ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(12).Border(1, m.theme.Border).Background(m.theme.Card)
+}
+
+func settingsCardHeading(c ui.C, title, description string) {
+	ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Text(c, title).FontSize(14).Bold().MinWidth(0).Ellipsis()
+		if description != "" {
+			ui.Wrap(c, description).FillWidth().FontSize(12).Muted()
+		}
+	})
+}
+
+func settingsActions(c ui.C) ui.Box {
+	return ui.Row(c).FillWidth().Shrink(0).Gap(8).Items(ui.Center).Justify(ui.End)
+}
+
+func settingsPrimaryAction(c ui.C, label string) ui.Box {
+	return ui.Button(c, label).Height(36).PadX(12).Radius(9).Shrink(0)
 }
 
 func settingsAction(c ui.C, label string) ui.Box {
-	return ui.Button(c, label).Secondary().Height(34).PadX(12).Radius(9).Shrink(0)
+	return ui.Button(c, label).Outline().Height(36).PadX(12).Radius(9).Shrink(0)
 }
 
 func settingsLink(c ui.C, label string) ui.Box {
-	return ui.Button(c, label).Icon(externalLinkIcon).Link().Height(32).Shrink(0)
+	return settingsAction(c, label).Icon(externalLinkIcon)
+}
+
+func (m *model) settingsChoices(c ui.C) ui.Box {
+	return ui.Row(c).Gap(3).Pad(3).Radius(9).Items(ui.Center).Background(m.theme.Background).Border(1, m.theme.Border)
 }
 
 func (m *model) settingSwitch(c ui.C, title, description string, enabled *bool) bool {
@@ -332,8 +432,24 @@ func (m *model) settingSwitch(c ui.C, title, description string, enabled *bool) 
 }
 
 func (m *model) generalSettings(c ui.C, form *settingsForm, compact bool) {
+	if !form.startupLoaded {
+		form.startupEnabled, form.startupError = todoLoginStartup()
+		form.startupLoaded = true
+	}
+	enabled := form.startupEnabled
+	if m.settingSwitch(c.Part("startup"), "开机自启", "登录 Windows 后自动启动 TodoX。", &enabled) {
+		c.After(func() {
+			form.startupError = setTodoLoginStartup(enabled)
+			if m.report(form.startupError, "已保存开机自启设置") {
+				form.startupEnabled = enabled
+			}
+		})
+	}
+	if form.startupError != nil {
+		ui.Wrap(c.Part("startup-error"), form.startupError.Error()).FillWidth().Color(m.theme.Danger).FontSize(12)
+	}
 	m.settingRow(c.Part("task-order"), "任务排序", "加急优先，已完成按完成时间从新到旧。", compact, func() {
-		ui.Row(c.Part("sort-options")).Gap(3).Pad(3).Radius(10).Background(m.theme.Card).Children(func() {
+		m.settingsChoices(c.Part("sort-options")).Children(func() {
 			for _, option := range []struct {
 				label string
 				due   bool
@@ -343,7 +459,7 @@ func (m *model) generalSettings(c ui.C, form *settingsForm, compact bool) {
 				selected := option.due == m.settings.SortByDue
 				button := ui.Row(item).Height(31).PadX(9).Radius(7).Center().
 					HitWith(id, option.label, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected}).
-					Hover(ui.Look{}.Background(m.theme.Hover))
+					Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
 				if selected {
 					button.Background(m.theme.Secondary)
 				}
@@ -365,9 +481,9 @@ func (m *model) generalSettings(c ui.C, form *settingsForm, compact bool) {
 func (m *model) appearanceSettings(c ui.C, form *settingsForm, compact bool) {
 	settings := &form.value
 	m.settingRow(c.Part("theme"), "颜色主题", "应用与浮球一同切换配色，也可跟随 Windows。", compact, func() {
-		ui.Row(c.Part("themes")).Gap(5).Items(ui.Center).Children(func() {
+		m.settingsChoices(c.Part("themes")).Children(func() {
 			for _, option := range []struct{ key, label string }{{"dark", "深色"}, {"light", "浅色"}, {"system", "跟随系统"}} {
-				button := ui.Button(c.Part("theme-choice").Key(option.key), option.label).Ghost().MinWidth(55).Height(34)
+				button := ui.Button(c.Part("theme-choice").Key(option.key), option.label).Ghost().MinWidth(55).Height(31).Radius(7)
 				if settings.Theme == option.key {
 					button.Secondary()
 				}
@@ -472,35 +588,6 @@ func (m *model) saveBallSettings(form *settingsForm) {
 	m.repaint()
 }
 
-func (m *model) stagesView(c ui.C, form *settingsForm) {
-	swapFrom, swapTo, remove := -1, -1, -1
-	for i := range form.stages {
-		stage := &form.stages[i]
-		row := c.KeyInt(i)
-		ui.Row(row).FillWidth().Gap(5).Items(ui.Center).Children(func() {
-			ui.TextField(row, &stage.Name, "阶段名称", "阶段名称").Grow(1).MinWidth(50)
-			if ui.Button(row, "上移").Ghost().Small().Disabled(i == 0).Clicked() {
-				swapFrom, swapTo = i, i-1
-			}
-			if ui.Button(row, "下移").Ghost().Small().Disabled(i == len(form.stages)-1).Clicked() {
-				swapFrom, swapTo = i, i+1
-			}
-			if ui.Button(row, "移除").Ghost().Small().Disabled(len(form.stages) <= 1).Clicked() {
-				remove = i
-			}
-		})
-	}
-	if swapFrom >= 0 {
-		form.stages[swapFrom], form.stages[swapTo] = form.stages[swapTo], form.stages[swapFrom]
-	}
-	if remove >= 0 {
-		form.stages = slices.Delete(form.stages, remove, remove+1)
-	}
-	if settingsAction(c.Part("add-stage"), "添加阶段").Icon(addIcon).Clicked() {
-		form.stages = append(form.stages, todo.Stage{})
-	}
-}
-
 func settingInt(value, label string, low, high int) (int, error) {
 	result, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil || result < low || result > high {
@@ -509,15 +596,8 @@ func settingInt(value, label string, low, high int) (int, error) {
 	return result, nil
 }
 
-func (m *model) saveSettings(form *settingsForm) {
+func (m *model) saveReminderSettings(form *settingsForm) {
 	settings := m.settings
-	if form.section == settingsStages {
-		if m.report(m.store.SaveConfiguration(settings, form.stages), "已保存阶段") {
-			m.reload()
-			m.reschedule()
-		}
-		return
-	}
 	var err error
 	if settings.FocusMinutes, err = settingInt(form.focusMinutes, "专注时长", minFocusMinutes, maxFocusMinutes); !m.report(err, "") {
 		return

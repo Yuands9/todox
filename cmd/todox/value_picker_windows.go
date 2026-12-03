@@ -113,24 +113,29 @@ func (m *model) clockPart(c ui.C, label string, value *string, choices []string,
 }
 
 func (m *model) reminderSettings(c ui.C, form *settingsForm) {
-	m.settingRow(c.Part("timers"), "提醒与专注", "可点击加减按钮，也可在按钮上滚动。", true, func() {
-		ui.Grid(c.Part("duration"), 145).FillWidth().Gap(10).Children(func() {
+	m.settingRow(c.Part("timers"), "提醒与专注", "设置专注计时和稍后提醒的默认时长。", true, func() {
+		ui.Grid(c.Part("duration"), 145).FillWidth().MaxWidth(430).Gap(12).Children(func() {
 			m.numberPicker(c.Part("focus"), "专注分钟数", &form.focusMinutes, minFocusMinutes, maxFocusMinutes)
 			m.numberPicker(c.Part("snooze"), "稍后提醒分钟数", &form.snoozeMinutes, minSnoozeMinutes, maxSnoozeMinutes)
 		})
 	})
-	m.settingSwitch(c.Part("quiet-mode"), "免打扰", "在指定时段暂停提醒。", &form.quietEnabled)
-	if !form.quietEnabled {
-		return
-	}
-	if _, err := time.Parse("15:04", form.value.QuietStart); err != nil {
-		form.value.QuietStart = quietStartDefault
-	}
-	if _, err := time.Parse("15:04", form.value.QuietEnd); err != nil {
-		form.value.QuietEnd = quietEndDefault
-	}
-	ui.Grid(c.Part("quiet-hours"), 155).FillWidth().MaxWidth(470).Gap(24).Children(func() {
-		m.clockPicker(c.Part("start"), "免打扰开始", &form.value.QuietStart, false)
-		m.clockPicker(c.Part("end"), "免打扰结束", &form.value.QuietEnd, false)
+	m.settingsCard(c.Part("quiet-mode")).Children(func() {
+		ui.Row(c.Part("quiet-heading")).FillWidth().Gap(16).Items(ui.Center).Children(func() {
+			settingsCardHeading(c.Part("heading"), "免打扰", "在指定时段暂停提醒。")
+			ui.Switch(c.Part("switch"), &form.quietEnabled, "").Label("免打扰").Shrink(0)
+		})
+		if !form.quietEnabled {
+			return
+		}
+		if _, err := time.Parse("15:04", form.value.QuietStart); err != nil {
+			form.value.QuietStart = quietStartDefault
+		}
+		if _, err := time.Parse("15:04", form.value.QuietEnd); err != nil {
+			form.value.QuietEnd = quietEndDefault
+		}
+		ui.Grid(c.Part("quiet-hours"), 155).FillWidth().MaxWidth(430).Gap(24).Children(func() {
+			m.clockPicker(c.Part("start"), "免打扰开始", &form.value.QuietStart, false)
+			m.clockPicker(c.Part("end"), "免打扰结束", &form.value.QuietEnd, false)
+		})
 	})
 }

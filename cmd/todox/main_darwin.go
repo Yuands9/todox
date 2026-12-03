@@ -2,7 +2,7 @@ package main
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework ApplicationServices -framework UserNotifications -framework Security -framework Quartz -framework Vision -framework ImageIO -framework UniformTypeIdentifiers
+#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework ApplicationServices -framework UserNotifications -framework Security -framework Quartz -framework Vision -framework ImageIO -framework UniformTypeIdentifiers -framework ServiceManagement
 #include <stdlib.h>
 #include "mac_darwin.h"
 char *TXRecognize(void *bytes, size_t length);
@@ -258,21 +258,23 @@ func patchSettings(patch json.RawMessage, stages []todo.Stage) error {
 }
 
 type request struct {
-	feedback                                                         *desktop.BallReaction // Optional metadata for the native bridge after a successful write.
-	JobID                                                            int64
-	ID, StageID, ProjectID, PhaseID, BeforeID, AttachmentID, At      int64
-	State                                                            todo.State
-	Position                                                         int
-	Done, Archived, Urgent                                           bool
-	X, Y                                                             float64
-	Query, Date, Reason, Notes, Path, SourcePath, Text, Key, Headers string
-	Profile                                                          *todo.AIProfile
-	Paths, PhaseNames                                                []string
-	Task                                                             todo.Task
-	Phase                                                            todo.ProjectPhase
-	Project                                                          todo.Project
-	Settings                                                         json.RawMessage
-	Stages                                                           []todo.Stage
+	feedback                                                                *desktop.BallReaction // Optional metadata for the native bridge after a successful write.
+	JobID                                                                   int64
+	ID, StageID, ProjectID, PhaseID, BeforeID, AttachmentID, At, Occurrence int64
+	State                                                                   todo.State
+	Position                                                                int
+	Done, Archived, Urgent                                                  bool
+	Hidden                                                                  bool
+	X, Y                                                                    float64
+	Query, Date, Reason, Notes, Path, SourcePath, Text, Key, Headers        string
+	Profile                                                                 *todo.AIProfile
+	Paths, PhaseNames                                                       []string
+	Task                                                                    todo.Task
+	Category                                                                todo.Category
+	Phase                                                                   todo.ProjectPhase
+	Project                                                                 todo.Project
+	Settings                                                                json.RawMessage
+	Stages                                                                  []todo.Stage
 }
 
 //export TXRequest
@@ -318,7 +320,7 @@ func (r request) execute(op string) (any, error) {
 	case "restore":
 		dataChanges.Lock()
 		defer dataChanges.Unlock()
-	case "saveTask", "state", "urgent", "archive", "delete", "schedule", "step", "nextStep", "reminder", "notified", "saveProject", "savePhase", "completePhase", "reopenPhase", "noteProject", "saveSettings", "saveBallPosition", "compactStorage", "backup":
+	case "saveTask", "saveStages", "saveCategory", "deleteCategory", "moveCategory", "setCategoryHidden", "state", "urgent", "archive", "delete", "schedule", "step", "nextStep", "reminder", "notified", "saveProject", "savePhase", "completePhase", "reopenPhase", "noteProject", "saveSettings", "saveBallPosition", "compactStorage", "backup":
 		if !dataChanges.TryRLock() {
 			return nil, errors.New("备份恢复中，请在恢复完成后重试")
 		}
@@ -422,7 +424,7 @@ func (r request) execute(op string) (any, error) {
 		}
 		return nil, db.SetStepDone(r.ID, r.Position, r.Done)
 	case "nextReminder":
-		return db.NextReminder(r.ID)
+		return db.NextReminder(r.ID, r.At)
 	case "nextStep":
 		_, changed, err := db.CompleteNextStep(r.ID)
 		if changed && r.feedback != nil {
@@ -430,6 +432,9 @@ func (r request) execute(op string) (any, error) {
 		}
 		return changed, err
 	case "reminder":
+		if r.Occurrence != 0 {
+			return nil, db.SnoozeReminder(r.ID, r.Occurrence, r.At)
+		}
 		return nil, db.SetReminder(r.ID, r.At)
 	case "notified":
 		return nil, db.MarkNotified(r.ID, r.At)
@@ -451,6 +456,23 @@ func (r request) execute(op string) (any, error) {
 		return nil, exportFile(r.Path, a.Data)
 	case "stages":
 		return db.Stages()
+	case "saveStages":
+		if err := db.SaveStages(r.Stages); err != nil {
+			return nil, err
+		}
+		return db.Stages()
+	case "categories":
+		return db.Categories()
+	case "categoryColors":
+		return todo.CategoryColors(), nil
+	case "saveCategory":
+		return db.SaveCategory(r.Category)
+	case "deleteCategory":
+		return nil, db.DeleteCategory(r.ID)
+	case "moveCategory":
+		return nil, db.MoveCategory(r.ID, r.BeforeID)
+	case "setCategoryHidden":
+		return nil, db.SetCategoryHidden(r.ID, r.Hidden)
 	case "projects":
 		p, err := db.Projects()
 		return append([]todo.Project{}, p...), err
@@ -474,6 +496,9 @@ func (r request) execute(op string) (any, error) {
 		s, err := db.SettingsWithDefaults(defaults())
 		s.AIProfiles = s.ModelProfiles()
 		return s, err
+	case "shortcutDefaults":
+		s := defaults()
+		return map[string]string{"hotkey": s.Hotkey, "capture_hotkey": s.CaptureHotkey}, nil
 	case "saveSettings":
 		err := patchSettings(r.Settings, r.Stages)
 		if err == nil {

@@ -37,7 +37,15 @@ static inline void TXWide(NSStackView *stack, NSView *view) {
     [view.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
 }
 static inline NSButton *TXButton(NSString *name, id target, SEL action) {
-    return [NSButton buttonWithTitle:name target:target action:action];
+    NSButton *button = [NSButton buttonWithTitle:name target:target action:action];
+    button.bezelStyle = NSBezelStyleRounded;
+    return button;
+}
+static inline NSButton *TXIconButton(NSString *name, NSString *symbol, id target, SEL action) {
+    NSButton *button = TXButton(name,target,action);
+    button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+    button.imagePosition = NSImageLeading;
+    return button;
 }
 static inline NSTextField *TXLabel(NSString *text) {
     return [NSTextField labelWithString:text ?: @""];
@@ -65,6 +73,35 @@ static inline void TXSelect(NSPopUpButton *pop, id value) {
     NSInteger index = [pop indexOfItemWithRepresentedObject:value];
     [pop selectItemAtIndex:index < 0 ? 0 : index];
 }
+static inline NSDictionary *TXFindCategory(NSArray *categories, NSNumber *identifier) {
+    if (!identifier.longLongValue) return nil;
+    for (NSDictionary *category in categories) {
+        if ([category[@"ID"] isEqual:identifier]) return category;
+    }
+    return nil;
+}
+static inline NSColor *TXCategoryColor(NSNumber *value) {
+    NSUInteger rgb = value.unsignedIntegerValue;
+    return [NSColor colorWithSRGBRed:((rgb >> 16) & 255)/255.0 green:((rgb >> 8) & 255)/255.0 blue:(rgb & 255)/255.0 alpha:1];
+}
+static inline NSImage *TXCategorySwatch(NSNumber *value) {
+    return [NSImage imageWithSize:NSMakeSize(14,14) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [TXCategoryColor(value) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect,2,2)] fill];
+        return YES;
+    }];
+}
+static inline NSAttributedString *TXCategorizedTitle(NSString *name, NSDictionary *category, NSFont *font, NSColor *textColor) {
+    NSString *prefix = category ? @"●  " : @"";
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:[prefix stringByAppendingString:TXString(name)]
+        attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:textColor}];
+    if (category) [text addAttribute:NSForegroundColorAttributeName value:TXCategoryColor(category[@"Color"]) range:NSMakeRange(0,1)];
+    return text;
+}
+static inline void TXCategoryMenuItem(NSPopUpButton *pop, NSDictionary *category, NSNumber *identifier) {
+    TXItem(pop,category[@"Name"],identifier);
+    pop.itemArray.lastObject.image = TXCategorySwatch(category[@"Color"]);
+}
 // Both windows discard their controls on close. Keep only the active list criteria.
 extern NSDictionary *TXListFilters;
 static inline void TXRememberFilters(NSSearchField *search, NSPopUpButton *category, NSPopUpButton *source) {
@@ -74,7 +111,7 @@ static inline void TXRememberFilters(NSSearchField *search, NSPopUpButton *categ
 static inline NSPopUpButton *TXCategoryPopup(id target, SEL action) {
     NSPopUpButton *pop = TXPopup(@[@"今日",@"全部",@"未开始",@"进行中",@"已完成",@"已搁置",@"归档"],target,action);
     [pop selectItemWithTitle:TXListFilters[@"category"] ?: @"全部"];
-    pop.accessibilityLabel = @"任务分类";
+    pop.accessibilityLabel = @"任务状态";
     return pop;
 }
 static inline void TXLoadSources(NSPopUpButton *popup) {
@@ -89,7 +126,7 @@ static inline void TXLoadSources(NSPopUpButton *popup) {
     }
     popup.toolTip = popup.titleOfSelectedItem;
 }
-static inline BOOL TXMatchesCategory(NSDictionary *task, NSInteger category, NSString *today) {
+static inline BOOL TXMatchesStatusFilter(NSDictionary *task, NSInteger category, NSString *today) {
     NSInteger state = [task[@"State"] integerValue];
     if ([task[@"Archived"] boolValue] || category == 6) return [task[@"Archived"] boolValue] && category == 6;
     if (category != 0) return category == 1 || category == state + 2;
@@ -131,14 +168,4 @@ static inline NSScrollView *TXTextArea(NSString *value, CGFloat height, NSString
     return scroll;
 }
 
-static inline NSDate *TXPickDate(NSString *title, NSDate *initial, BOOL time) {
-    NSAlert *dialog = [NSAlert new]; dialog.messageText = title;
-    [dialog addButtonWithTitle:@"确定"]; [dialog addButtonWithTitle:@"取消"];
-    NSDatePicker *picker = [NSDatePicker new];
-    picker.datePickerStyle = NSDatePickerStyleClockAndCalendar;
-    picker.datePickerElements = NSDatePickerElementFlagYearMonthDay | (time ? NSDatePickerElementFlagHourMinute : 0);
-    picker.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    picker.dateValue = initial ?: NSDate.date; [picker sizeToFit];
-    dialog.accessoryView = picker;
-    return [dialog runModal] == NSAlertFirstButtonReturn ? picker.dateValue : nil;
-}
+NSDate *TXPickDate(NSString *title, NSDate *initial, BOOL includeTime);

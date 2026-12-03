@@ -53,6 +53,19 @@ static void checkUnsavedText(NSString *tab, NSString *field) {
 @property (readonly) NSTabView *tabs;
 - (void)removeProfile:(NSDictionary *)profile;
 @end
+static void checkDefaultShortcuts(void) {
+    NSDictionary *patch=@{@"hotkey":@"Ctrl+Shift+F8",@"capture_hotkey":@"Ctrl+Shift+F9"};
+    requireUI([TXCall(@"saveSettings",@{@"settings":patch}) boolValue],"failed to seed custom shortcuts");
+    TXShowSettings();
+    NSWindow *window=visibleWindow(@"TodoX 设置");
+    id<TXTestSettings> form=(id)window.delegate;
+    [form.tabs selectTabViewItemWithIdentifier:@"快捷键"];
+    click(window.contentView,@"恢复默认快捷键");
+    NSDictionary *saved=TXCall(@"settings",@{}), *defaults=TXCall(@"shortcutDefaults",@{});
+    requireUI(window.visible && [saved[@"hotkey"] isEqual:defaults[@"hotkey"]] &&
+        [saved[@"capture_hotkey"] isEqual:defaults[@"capture_hotkey"]],"restoring shortcuts did not save both defaults");
+    [window close];
+}
 static void checkModelSettings(void) {
     NSMutableArray *profiles=[NSMutableArray new];
     for (NSString *name in @[@"a",@"b",@"c"]) {
@@ -71,7 +84,7 @@ static void checkModelSettings(void) {
     sort.state=NSControlStateValueOn;
     [form.tabs selectTabViewItemWithIdentifier:@"AI"];
     form.profileName.stringValue=@"renamed";
-    click(window.contentView,@"保存设置");
+    click(window.contentView,@"保存并启用");
     saved=TXCall(@"settings",@{});
     requireUI(!window.visible && [saved[@"sort_by_due"] boolValue] && [saved[@"ai_profiles"][1][@"name"] isEqual:@"renamed"],"saving settings discarded edits in another tab");
     TXCall(@"saveSettings",@{@"settings":@{@"sort_by_due":@NO}});
@@ -212,6 +225,7 @@ static void cycle(unsigned index) {
             checkUnsavedText(@"AI 整理",@"待整理内容");
             checkUnsavedText(@"详情",@"任务备注");
             checkReminder();
+            checkDefaultShortcuts();
             checkModelSettings();
             checkTaskFeedback();
             cycle(1);

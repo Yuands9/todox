@@ -46,9 +46,10 @@ static double bounded(double value, double lo, double hi) { return MAX(lo, MIN(h
 @property(nonatomic,strong) NSSearchField *search;
 @property(nonatomic,strong) NSPopUpButton *filter, *source;
 @property(nonatomic,strong) NSButton *focus;
-@property(nonatomic,strong) NSArray *previewTasks, *compactTasks, *stages;
+@property(nonatomic,strong) NSArray *previewTasks, *compactTasks, *stages, *categories;
 @property(nonatomic,strong) NSDictionary *settings;
 @property(nonatomic,strong) NSNumber *latestID;
+@property(nonatomic,strong) NSNumber *latestOccurrence;
 @property(nonatomic,copy) NSString *latestTitle;
 @property(nonatomic,weak) NSStackView *workspaceReminder, *compactReminder;
 @property(nonatomic) NSUInteger reminderGeneration;
@@ -60,6 +61,7 @@ static double bounded(double value, double lo, double hi) { return MAX(lo, MIN(h
 @property(nonatomic) EventHandlerRef keyHandler;
 - (void)togglePanel;
 - (void)reload;
+- (NSString *)bindShortcuts:(NSDictionary *)settings;
 - (void)showPreview;
 - (void)hidePreview;
 - (void)retractLater;
@@ -125,6 +127,26 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
     EventHotKeyRef ref = NULL;
     RegisterEventHotKey(key.code,key.flags,(EventHotKeyID){'TdXk',identifier},GetApplicationEventTarget(),0,&ref);
     return ref;
+}
+
+NSDictionary *TXResetShortcuts(void) {
+    NSDictionary *defaults=TXCall(@"shortcutDefaults",@{});
+    if (!defaults) return nil;
+    NSDictionary *previous=shell.settings;
+    NSString *blocked=[shell bindShortcuts:defaults];
+    if (blocked) {
+        [shell bindShortcuts:previous];
+        TXWarn([NSString stringWithFormat:@"快捷键 %@ 无法注册，请检查是否被占用。",blocked]);
+        return nil;
+    }
+    if (!TXCall(@"saveSettings",@{@"settings":defaults})) {
+        [shell bindShortcuts:previous];
+        return nil;
+    }
+    NSMutableDictionary *settings=[previous mutableCopy];
+    [settings addEntriesFromDictionary:defaults];
+    shell.settings=settings;
+    return defaults;
 }
 
 @implementation TXShell
@@ -467,6 +489,7 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
     }];
 }
 - (void)updateTables:(NSArray *)all {
+    self.categories = TXItems(TXCall(@"categories",@{}));
     if (_preview) {
         double now = NSDate.date.timeIntervalSince1970;
         NSMutableArray *rows = [NSMutableArray new];
@@ -482,7 +505,7 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
         NSString *today = filter == 0 ? [TXFormatter(@"yyyy-MM-dd") stringFromDate:NSDate.date] : nil;
         NSMutableArray *rows = [NSMutableArray new];
         for (NSDictionary *t in all) {
-            if ((!source.length || [source isEqual:t[@"Source"]]) && TXMatchesCategory(t,filter,today)) [rows addObject:t];
+            if ((!source.length || [source isEqual:t[@"Source"]]) && TXMatchesStatusFilter(t,filter,today)) [rows addObject:t];
         }
         self.compactTasks = rows; [_compactList reloadData]; _focus.title = self.focusLabel;
     }
@@ -523,7 +546,11 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
     NSButton *title = (NSButton *)details.arrangedSubviews[0], *advance = (NSButton *)cell.arrangedSubviews[1], *more = (NSButton *)cell.arrangedSubviews[2];
     TXTaskStatusLine *line = (TXTaskStatusLine *)details.arrangedSubviews[1];
     title.tag = advance.tag = more.tag = [t[@"ID"] integerValue];
-    title.title = [t[@"Urgent"] boolValue] ? [@"!  " stringByAppendingString:t[@"Title"]] : t[@"Title"]; title.toolTip = t[@"Title"];
+    NSDictionary *category = TXFindCategory(self.categories,t[@"CategoryID"]);
+    NSString *name = [t[@"Urgent"] boolValue] ? [@"!  " stringByAppendingString:t[@"Title"]] : t[@"Title"];
+    title.attributedTitle = TXCategorizedTitle(name,category,title.font,NSColor.labelColor);
+    title.toolTip = category ? [NSString stringWithFormat:@"%@ · %@",t[@"Title"],category[@"Name"]] : t[@"Title"];
+    title.accessibilityLabel = t[@"Title"];
     NSMutableArray *info = [NSMutableArray new];
     NSString *detail=TXTaskDetail(t,_stages);
     if (detail.length) [info addObject:detail];
@@ -588,7 +615,8 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
 - (void)snooze:(NSNumber *)tid {
     if (!tid) return;
     long long at = (long long)NSDate.date.timeIntervalSince1970 + 60*(NSInteger)bounded([_settings[@"snooze_minutes"] intValue],10,180);
-    if (TXCall(@"reminder",@{@"id":tid,@"at":@(at-at%60)})) {
+    NSNumber *occurrence = [_latestID isEqual:tid] ? _latestOccurrence : @0;
+    if (TXCall(@"reminder",@{@"id":tid,@"at":@(at-at%60),@"occurrence":occurrence ?: @0})) {
         if ([_latestID isEqual:tid]) [self dismissReminder:nil];
     }
 }
@@ -609,7 +637,7 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
     _status.button.toolTip = _latestID ? text : @"TodoX";
 }
 - (void)dismissReminder:(id)sender {
-    self.latestID = nil; self.latestTitle = nil; self.reminderGeneration++;
+    self.latestID = nil; self.latestOccurrence = nil; self.latestTitle = nil; self.reminderGeneration++;
     if (NSBundle.mainBundle.bundleIdentifier.length) {
         UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
         [center removePendingNotificationRequestsWithIdentifiers:@[@"TodoX.reminder"]];
@@ -652,17 +680,23 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
         complete();
     });
 }
+- (NSString *)bindShortcuts:(NSDictionary *)settings {
+    if (_quickKey) UnregisterEventHotKey(_quickKey);
+    if (_captureKey) UnregisterEventHotKey(_captureKey);
+    NSString *quick=settings[@"hotkey"], *capture=settings[@"capture_hotkey"];
+    _quickKey=bindKey(quick,1);
+    _captureKey=bindKey(capture,2);
+    if (quick.length && !_quickKey) return quick;
+    if (capture.length && !_captureKey) return capture;
+    return nil;
+}
 - (void)reload {
     if (_refreshing) return;
     self.refreshing = YES;
     NSDictionary *old = _settings; self.settings = TXCall(@"settings",@{}) ?: old;
     if (!_settings) { self.refreshing = NO; return; }
     if (![old[@"hotkey"] isEqual:_settings[@"hotkey"]] || ![old[@"capture_hotkey"] isEqual:_settings[@"capture_hotkey"]]) {
-        if (_quickKey) UnregisterEventHotKey(_quickKey);
-        if (_captureKey) UnregisterEventHotKey(_captureKey);
-        _quickKey = bindKey(_settings[@"hotkey"],1);
-        _captureKey = bindKey(_settings[@"capture_hotkey"],2);
-        if ((!_quickKey && [_settings[@"hotkey"] length]) || (!_captureKey && [_settings[@"capture_hotkey"] length]))
+        if ([self bindShortcuts:_settings])
             dispatch_async(dispatch_get_main_queue(),^{TXWarn(@"全局快捷键无效或已被占用。请在 TodoX 设置中更换组合键。");});
     }
     if (![old isEqual:_settings]) {
@@ -689,7 +723,7 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
         next = MIN(next,focusEnd);
     }
     if (_latestID) {
-        NSDictionary *latest = TXCall(@"nextReminder",@{@"id":_latestID});
+        NSDictionary *latest = TXCall(@"nextReminder",@{@"id":_latestID,@"at":_latestOccurrence ?: @0});
         if ([latest[@"ID"] isEqual:_latestID] && [latest[@"ReminderAt"] doubleValue]<=unixTime)
             self.latestTitle = latest[@"Title"];
         else [self dismissReminder:nil];
@@ -701,10 +735,11 @@ static EventHotKeyRef bindKey(NSString *value, UInt32 identifier) {
         else {
             self.nextReminder = unixTime+30;
             if (TXCall(@"notified",@{@"id":t[@"ID"],@"at":t[@"ReminderAt"]})) {
-                self.latestID = t[@"ID"]; self.latestTitle = t[@"Title"];
+                self.latestID = t[@"ID"]; self.latestOccurrence = t[@"ReminderAt"]; self.latestTitle = t[@"Title"];
                 [self notify:[t[@"ProjectFollowUp"] boolValue] ? @"TodoX 跟进提醒" : @"TodoX 待办提醒" body:_latestTitle task:_latestID];
                 TXPlayBallReaction(3);
-            } else next = MIN(next,_nextReminder);
+            }
+            next = MIN(next,_nextReminder);
         }
     }
     [self updateReminderBanner];

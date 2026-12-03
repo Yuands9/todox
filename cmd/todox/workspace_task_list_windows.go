@@ -22,6 +22,7 @@ type workspaceRowKey struct {
 type workspaceTaskList struct {
 	state        ui.ListState
 	view, filter string
+	category     int64
 	keys         map[workspaceRowKey]int
 	nextKey      int
 }
@@ -32,20 +33,9 @@ func (m *model) workspaceTaskRows(c ui.C, tasks []todo.Task, filter, view string
 		window = panelCards
 	}
 	list := m.taskLists[window]
-	if list == nil || list.view != view || list.filter != filter {
-		list = &workspaceTaskList{view: view, filter: filter, keys: make(map[workspaceRowKey]int)}
+	if list == nil || list.view != view || list.filter != filter || list.category != m.categoryFilter {
+		list = &workspaceTaskList{view: view, filter: filter, category: m.categoryFilter, keys: make(map[workspaceRowKey]int)}
 		m.taskLists[window] = list
-	}
-	if !compact {
-		title := filter
-		if view == "记录" {
-			title = "完成记录"
-		}
-		ui.Column(c).MinWidth(0).Grow(1).FillHeight().Gap(8).Children(func() {
-			m.listHeading(c.Part("title"), title, len(tasks))
-			m.drawWorkspaceRows(c.Part("rows"), list, tasks, now, window)
-		})
-		return
 	}
 	m.drawWorkspaceRows(c, list, tasks, now, window)
 }

@@ -308,7 +308,7 @@ func prepareMacInstall(tag string) error {
 	if err = os.WriteFile(archive, nil, 0600); err != nil {
 		return err
 	}
-	if err = receiveVerifiedUpdate(macContext, githubUpdateHTTP, asset.URL, asset, archive, io.Discard); err != nil {
+	if err = downloadTodoRelease(macContext, release, asset, archive, io.Discard, false, nil); err != nil {
 		return err
 	}
 	if err = extractMacUpdate(archive, stage, product); err != nil {

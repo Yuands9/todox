@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -88,7 +87,7 @@ func (m *model) checkForUpdates() {
 	check.next = time.Time{}
 	m.repaint()
 	m.workers.Go(func() {
-		releases, err := readTodoReleases(m.ctx, todoReleaseAPI+"?per_page=20")
+		releases, err := checkTodoReleases(m.ctx, "")
 		m.application.Post(func() {
 			if check != m.updateCheck {
 				return
@@ -118,7 +117,7 @@ func (m *model) updateSettings(c ui.C, form *settingsForm, compact bool) {
 	if source != "cnb" {
 		source = "github"
 	}
-	m.settingRow(c.Part("source"), "更新下载源", "选择更新包的下载来源。CNB 下载或校验失败时回退到 GitHub。", compact, func() {
+	m.updateSettingRow(c.Part("source"), "更新下载源", "选择更新包的优先下载来源。首选来源不可用时会尝试另一来源。", compact, func() {
 		if ui.Select(c.Part("choice"), &source, []string{"github", "cnb"}, func(value string) string {
 			if value == "cnb" {
 				return "CNB"
@@ -130,10 +129,26 @@ func (m *model) updateSettings(c ui.C, form *settingsForm, compact bool) {
 	})
 	auto := m.settings.AutoUpdate
 	schedule := fmt.Sprintf("每次启动约 %g 秒后检查，运行期间每 %g 小时检查一次。", updateStartupDelay.Seconds(), updateInterval.Hours())
-	if m.settingSwitch(c.Part("auto-update"), "自动检查更新", schedule, &auto) {
-		c.After(func() { m.saveUpdateSettings(source, auto) })
-	}
+	automatic := c.Part("auto-update")
+	m.updateSettingRow(automatic, "自动检查更新", schedule, false, func() {
+		if ui.Switch(automatic.Part("switch"), &auto, "").Label("自动检查更新").Shrink(0).Changed() {
+			c.After(func() { m.saveUpdateSettings(source, auto) })
+		}
+	})
 	m.releaseHistorySettings(c.Part("history"), form, compact)
+}
+
+func (m *model) updateSettingRow(c ui.C, title, description string, stacked bool, control func()) {
+	var row ui.Box
+	if stacked {
+		row = ui.Column(c).Pad(14).Gap(9)
+	} else {
+		row = ui.Row(c).PadX(14).PadY(8).Gap(16).Items(ui.Center)
+	}
+	row.FillWidth().Radius(12).Border(1, m.theme.Border).Children(func() {
+		settingsCardHeading(c.Part("label"), title, description)
+		control()
+	})
 }
 
 func (m *model) requestUpdateCheck() {
@@ -194,8 +209,8 @@ func (m *model) updateDialog(c ui.C, compact bool) {
 			case job != nil:
 				received := job.received.Load()
 				label := fmt.Sprintf("正在下载并校验 · %s / %s", storageSize(received), storageSize(job.asset.Size))
-				if job.fallback.Load() {
-					label += " · 已切换到 GitHub"
+				if job.usingCNB.Load() {
+					label += " · CNB"
 				}
 				ui.Wrap(c, label).FillWidth().Muted().FontSize(12)
 				progress := float32(received) / float32(job.asset.Size)
@@ -258,8 +273,8 @@ func (m *model) updateDialog(c ui.C, compact bool) {
 				c.After(func() { m.downloadUpdate(check, release, asset) })
 			}
 		case available:
-			if settingsLink(c.Part("open"), "GitHub Release").Clicked() {
-				c.After(func() { m.report(app.OpenURL(todoReleasesPage+"/tag/"+url.PathEscape(tag)), "") })
+			if settingsLink(c.Part("open"), "打开发布页").Clicked() {
+				c.After(func() { m.report(app.OpenURL(release.pageURL()), "") })
 			}
 		case check.problem != "":
 			if ui.Button(c.Part("retry"), "重新检查").Icon(refreshIcon).Height(34).Radius(9).Clicked() {
@@ -292,22 +307,18 @@ func (m *model) downloadUpdate(check *todoUpdateCheck, release todoRelease, asse
 	ctx, cancel := context.WithCancel(m.ctx)
 	job := &todoUpdateDownload{tag: release.Tag, path: path, asset: asset, cancel: cancel}
 	check.download, check.problem = job, ""
-	mirror := m.settings.UpdateSource == "cnb"
+	mirror := release.Mirror || m.settings.UpdateSource == "cnb"
+	job.usingCNB.Store(mirror)
 	m.repaint()
 	m.repaintUpdateProgress(check, job)
 	m.workers.Go(func() {
 		defer cancel()
-		var err error
-		if mirror {
-			target := todoCNB + "/-/releases/download/" + release.Tag + "/" + updateExecutable
-			err = receiveTodoUpdate(ctx, cnbUpdateHTTP, target, asset, path, job)
-			if err != nil && ctx.Err() == nil {
-				job.fallback.Store(true)
-				job.received.Store(0)
-				err = receiveTodoUpdate(ctx, githubUpdateHTTP, asset.URL, asset, path, job)
-			}
-		} else {
-			err = receiveTodoUpdate(ctx, githubUpdateHTTP, asset.URL, asset, path, job)
+		err := downloadTodoRelease(ctx, release, asset, path, job, mirror, func(usingCNB bool) {
+			job.usingCNB.Store(usingCNB)
+			job.received.Store(0)
+		})
+		if err == nil {
+			err = validateWindowsUpdate(path)
 		}
 		if ctx.Err() != nil {
 			err = ctx.Err()

@@ -26,6 +26,13 @@ type taskTextGesture struct {
 func (m *model) configureTaskWorkspace(page *ui.Page, canvas *gfx.Canvas, config app.Config) app.Config {
 	config = ui.Configure(page, config)
 	config.TextInput = m.pasteTaskTextInput(config.TextInput)
+	key := config.OnKey
+	config.OnKey = func(event gfx.KeyEvent) gfx.EventResult {
+		if result, handled := m.settingsListArrowKey(page, canvas, event); handled {
+			return result
+		}
+		return key(event)
+	}
 	pointer := config.OnPointer
 	config.OnPointer = func(event gfx.PointerEvent) gfx.EventResult {
 		if result := m.handleTaskTextPointer(page, canvas, event); result.Handled {

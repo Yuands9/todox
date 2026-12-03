@@ -20,30 +20,15 @@ import (
 const updateExecutable = "TodoX.exe"
 
 func (release todoRelease) executable() (todoReleaseAsset, bool) {
-	if !newerThanTodo(release.Tag) {
-		return todoReleaseAsset{}, false
-	}
-	expected := todoGitHub + "/releases/download/" + release.Tag + "/" + updateExecutable
-	for _, asset := range release.Assets {
-		if asset.Name == updateExecutable && asset.State == "uploaded" && asset.URL == expected &&
-			asset.Size > 0 && asset.Size <= maxUpdateBytes {
-			hash, valid := strings.CutPrefix(asset.Digest, "sha256:")
-			if digest, err := hex.DecodeString(hash); valid && err == nil && len(digest) == sha256.Size {
-				return asset, true
-			}
-		}
-	}
-	return todoReleaseAsset{}, false
+	return release.updateAsset(updateExecutable)
 }
-
-var cnbUpdateHTTP = updateHTTP(time.Minute, "cnb.cool", "asset.cnb.cool")
 
 type todoUpdateDownload struct {
 	tag, path string
 	asset     todoReleaseAsset
 	cancel    context.CancelFunc
 	received  atomic.Int64
-	fallback  atomic.Bool
+	usingCNB  atomic.Bool
 }
 
 func (download *todoUpdateDownload) Write(p []byte) (int, error) {

@@ -13,7 +13,7 @@ import (
 func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 	task := &form.task
 	if form.section == "步骤" || form.section == "状态" || form.section == "附件" {
-		if ui.Button(c.Part("back"), "返回任务内容").Icon(backIcon).Ghost().Small().Clicked() {
+		if ui.Button(c.Part("back"), "返回任务内容").Icon(backIcon).Outline().Small().Clicked() {
 			form.section = "内容"
 			m.repaint()
 		}
@@ -21,7 +21,7 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 		case "步骤":
 			m.formSection(c.Part("steps"), "任务步骤", func() { m.stepsView(c, form) })
 		case "状态":
-			m.formSection(c.Part("state"), m.taskStateLabel(*task), func() { m.taskStateView(c, *task) })
+			m.taskStateView(c.Part("state"), *task)
 		case "附件":
 			m.compactTaskAttachments(c.Part("attachments"), form)
 		}
@@ -70,11 +70,11 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 			if total := len(task.Steps); total != 0 {
 				steps = fmt.Sprintf("步骤 %d", total)
 			}
-			if ui.Button(c.Part("steps"), steps).Icon(stepsIcon).Ghost().Small().Clicked() {
+			if ui.Button(c.Part("steps"), steps).Icon(stepsIcon).Outline().Small().Clicked() {
 				form.section = "步骤"
 				m.repaint()
 			}
-			if task.ID != 0 && ui.Button(c.Part("state"), m.taskStateLabel(*task)).Ghost().Small().Clicked() {
+			if task.ID != 0 && ui.Button(c.Part("state"), m.taskStateLabel(*task)).Outline().Small().Clicked() {
 				form.section = "状态"
 				m.repaint()
 			}
@@ -85,6 +85,7 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 			ui.Text(c, "来源").Muted().FontSize(12)
 			m.taskTextArea(c.Part("source-field"), form, taskSourceField, "来源", "客户或项目名称", 38)
 		})
+		m.taskCategoryField(c.Part("category"), task)
 		m.projectTaskFields(c.Part("project"), form)
 		if task.ProjectFollowUp {
 			m.formDateField(c.Part("follow-up"), form, true)
@@ -111,7 +112,7 @@ func (m *model) compactTaskSchedule(c ui.C, form *taskForm) {
 		ui.Row(c.Part("quick-dates")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 			for day, name := range []string{"今天", "明天", "后天"} {
 				value := now.AddDate(0, 0, day).Format(todo.DateLayout)
-				button := ui.Button(c.Key(name), name).Ghost().Small().Radius(7)
+				button := ui.Button(c.Key(name), name).Outline().Small().Radius(7)
 				if task.Due == value {
 					button.Secondary()
 				}
@@ -131,10 +132,7 @@ func (m *model) compactTaskSchedule(c ui.C, form *taskForm) {
 			}
 		})
 		if form.showSchedule {
-			m.formDateField(c.Part("due"), form, false)
-			m.formDateField(c.Part("reminder"), form, true)
-			ui.Select(c.Part("repeat"), &task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, repeatLabel).
-				FillWidth().Label("重复规则")
+			m.taskSchedule(c.Part("fields"), form)
 		}
 	})
 }
@@ -147,7 +145,7 @@ func (m *model) compactTaskAttachments(c ui.C, form *taskForm) {
 				label = fmt.Sprintf("附件 %d", count)
 			}
 			ui.Text(c, label).Muted().FontSize(12).Grow(1)
-			if ui.Button(c.Part("paste"), "粘贴图片").Ghost().Small().Tooltip("也可以按 Ctrl+V").Clicked() {
+			if ui.Button(c.Part("paste"), "粘贴图片").Outline().Small().Tooltip("也可以按 Ctrl+V").Clicked() {
 				c.After(func() {
 					if !m.pasteTaskAttachments(form) {
 						m.fail(errors.New("剪贴板中没有图片或文件"))
