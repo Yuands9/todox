@@ -147,7 +147,7 @@ jobs:
           bundle="$smoke_dir/TodoX.app"
           binary="$bundle/Contents/MacOS/TodoX"
           codesign --verify --strict "$bundle"
-          lipo -verify_arch "$native_arch" "$binary"
+          lipo "$binary" -verify_arch "$native_arch"
           echo "TODOX_TESTED_MAC_BUNDLE=$bundle" >> "$GITHUB_ENV"
           data_dir="$smoke_dir/data"
           open -n -W "$bundle" --args -data-dir "$data_dir" >"$smoke_dir/startup.log" 2>&1 &
