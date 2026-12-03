@@ -13,14 +13,14 @@
 
 | 平台 | 正式版 |
 | --- | --- |
-| Windows 10/11 · Intel 或 AMD（x64） | [EXE][win] · [ZIP][win-zip] |
-| Windows 11 · ARM64 | [EXE][win-arm] · [ZIP][win-arm-zip] |
-| Mac · Apple 芯片（M 系列） | [下载 ZIP][mac-arm] |
-| Mac · Intel 处理器 | [下载 ZIP][mac-intel] |
+| Windows 10/11 · Intel 或 AMD（x64） | [TodoX.exe][win] · [TodoX-windows-x64.zip][win-zip] |
+| Windows 11 · ARM64 | [TodoX-arm64.exe][win-arm] · [TodoX-windows-arm64.zip][win-arm-zip] |
+| Mac · Apple 芯片（M 系列） | [TodoX-macos-arm64.zip][mac-arm] |
+| Mac · Intel 处理器 | [TodoX-macos-amd64.zip][mac-intel] |
 
 以上链接指向 GitHub 最新发行版。国内下载也可以在 CNB 选择同名文件。[CNB 镜像](https://cnb.cool/yuands9/todox/-/releases) · [GitHub 版本记录](https://github.com/Yuands9/todox/releases)
 
-- **Windows**　双击对应的 `TodoX.exe` 或 `TodoX-arm64.exe` 即可运行。使用 ZIP 时，先解压，再打开里面的 EXE。更新入口在「设置 → 更新」。
+- **Windows**　双击对应的 `TodoX.exe` 或 `TodoX-arm64.exe` 即可运行。使用 ZIP 时，先解压，再打开里面的 EXE。可在 Windows 的「设置 → 系统 → 关于」查看系统类型。更新入口在「设置 → 更新」。
 - **Mac**　在苹果菜单的「关于本机」查看芯片。解压对应的 ZIP，将 `TodoX.app` 拖入「应用程序」后打开。当前发行包使用本机 ad-hoc 签名，尚未经过 Apple 公证。若系统提示无法验证开发者，确认文件来自本项目发行页后，可在「系统设置 → 隐私与安全性」中允许打开。更新入口在「设置 → 更新」，会校验下载包的大小、SHA-256、应用标识和代码签名。
 
 ## 记下第一条任务

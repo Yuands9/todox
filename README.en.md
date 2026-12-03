@@ -13,14 +13,14 @@
 
 | Platform | Stable |
 | --- | --- |
-| Windows 10/11 · Intel or AMD (x64) | [EXE][win] · [ZIP][win-zip] |
-| Windows 11 · ARM64 | [EXE][win-arm] · [ZIP][win-arm-zip] |
-| Mac with Apple silicon (M series) | [Download ZIP][mac-arm] |
-| Mac with an Intel processor | [Download ZIP][mac-intel] |
+| Windows 10/11 · Intel or AMD (x64) | [TodoX.exe][win] · [TodoX-windows-x64.zip][win-zip] |
+| Windows 11 · ARM64 | [TodoX-arm64.exe][win-arm] · [TodoX-windows-arm64.zip][win-arm-zip] |
+| Mac with Apple silicon (M series) | [TodoX-macos-arm64.zip][mac-arm] |
+| Mac with an Intel processor | [TodoX-macos-amd64.zip][mac-intel] |
 
 The links above follow the latest GitHub release. The CNB mirror uses the same filenames. The app interface is in Simplified Chinese. This guide includes the Chinese menu labels where they help you find a setting. [CNB mirror](https://cnb.cool/yuands9/todox/-/releases) · [GitHub release history](https://github.com/Yuands9/todox/releases)
 
-- **Windows.** Double-click the matching `TodoX.exe` or `TodoX-arm64.exe` to run it. If you downloaded the ZIP, extract it first. To check for updates, open 设置 → 更新 (Settings → Updates).
+- **Windows.** Double-click the matching `TodoX.exe` or `TodoX-arm64.exe` to run it. If you downloaded the ZIP, extract it first. Check System type under Settings → System → About if you are unsure which Windows download to choose. To check for updates, open 设置 → 更新 (Settings → Updates).
 - **Mac.** Check your chip under Apple menu → About This Mac. Extract the matching ZIP, drag `TodoX.app` into Applications, then open it. The release uses an ad-hoc signature and has not been notarized by Apple. If macOS reports that it cannot verify the developer, confirm that you downloaded the app from this project's release page before choosing Open Anyway in System Settings → Privacy & Security. The updater in 设置 → 更新 (Settings → Updates) checks the download size, SHA-256 digest, bundle identifier and code signature.
 
 ## Capture your first task
