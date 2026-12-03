@@ -216,9 +216,9 @@ func (m *model) updateDialog(c ui.C, compact bool) {
 				progress := float32(received) / float32(job.asset.Size)
 				ui.Progress(c.Part("progress"), min(1, progress)).FillWidth().Height(5)
 			case available:
-				description := "此版本暂未提供可校验的 Windows x64 更新文件。"
+				description := "此版本暂未提供适合当前 Windows 架构的可校验更新。"
 				if ready {
-					description = "当前版本 v" + todoVersion + " · Windows x64 · " + storageSize(asset.Size)
+					description = "当前版本 v" + todoVersion + " · " + storageSize(asset.Size)
 				}
 				ui.Wrap(c, description).FillWidth().Muted().FontSize(12)
 			case check.problem == "":

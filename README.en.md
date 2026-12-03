@@ -5,7 +5,7 @@
   </picture>
   <h1>TodoX</h1>
   <p><strong>Capture a task from the floating desktop ball and plan your day in the workspace.</strong></p>
-  <p>Windows x64 · macOS 13 and later · Local SQLite storage</p>
+  <p>Windows x64 / ARM64 · macOS 13 and later · Local SQLite storage</p>
   <p><a href="README.md">简体中文</a> · English</p>
 </div>
 
@@ -13,13 +13,14 @@
 
 | Platform | Stable |
 | --- | --- |
-| Windows x64 | [EXE][win] · [ZIP][win-zip] |
+| Windows 10/11 · Intel or AMD (x64) | [EXE][win] · [ZIP][win-zip] |
+| Windows 11 · ARM64 | [EXE][win-arm] · [ZIP][win-arm-zip] |
 | Mac with Apple silicon (M series) | [Download ZIP][mac-arm] |
 | Mac with an Intel processor | [Download ZIP][mac-intel] |
 
 The links above follow the latest GitHub release. The CNB mirror uses the same filenames. The app interface is in Simplified Chinese. This guide includes the Chinese menu labels where they help you find a setting. [CNB mirror](https://cnb.cool/yuands9/todox/-/releases) · [GitHub release history](https://github.com/Yuands9/todox/releases)
 
-- **Windows.** Double-click `TodoX.exe` to run it. If you downloaded the ZIP, extract it first. To check for updates, open 设置 → 更新 (Settings → Updates).
+- **Windows.** Double-click the matching `TodoX.exe` or `TodoX-arm64.exe` to run it. If you downloaded the ZIP, extract it first. To check for updates, open 设置 → 更新 (Settings → Updates).
 - **Mac.** Check your chip under Apple menu → About This Mac. Extract the matching ZIP, drag `TodoX.app` into Applications, then open it. The release uses an ad-hoc signature and has not been notarized by Apple. If macOS reports that it cannot verify the developer, confirm that you downloaded the app from this project's release page before choosing Open Anyway in System Settings → Privacy & Security. The updater in 设置 → 更新 (Settings → Updates) checks the download size, SHA-256 digest, bundle identifier and code signature.
 
 ## Capture your first task
@@ -57,6 +58,8 @@ Change or reset global shortcuts in 设置 → 快捷键 (Settings → Shortcuts
 | Windows | `%LOCALAPPDATA%\TodoX` | `%LOCALAPPDATA%\TodoX-Preview` |
 | Mac | `~/Library/Application Support/TodoX` | `~/Library/Application Support/TodoX-Preview` |
 
+On first launch, if macOS prevents creation of the default folder, the stable app uses `~/.local/share/TodoX` and the preview app uses `~/.local/share/TodoX-Preview`. Open the current data folder from Settings.
+
 Use a backup ZIP exported from TodoX to move tasks, projects, steps, attachments and settings between computers, including between Windows and Mac.
 
 1. On the source computer, export a backup ZIP from 设置 → 存储管理 (Settings → Storage).
@@ -71,7 +74,7 @@ In 设置 → 存储管理 → 同步文件夹 (Settings → Storage → Sync fo
 
 Both platforms require Go 1.26 or later. Run these commands from the repository root.
 
-**Windows x64 · PowerShell**
+**Windows x64 / ARM64 · PowerShell**
 
 ```powershell
 go test ./...
@@ -87,7 +90,7 @@ scripts/build-macos.sh
 scripts/build-macos.sh --preview
 ```
 
-Stable builds go to `dist/`. The local testing build goes to `dist/preview/` and can run alongside the stable app with separate tasks and settings. The Mac build defaults to the host architecture. On an Apple silicon Mac, run `GOARCH=amd64 scripts/build-macos.sh` to build the Intel version in `dist/amd64/`.
+Stable builds go to `dist/`. The Windows script defaults to the host architecture. Use `-Architecture amd64` or `-Architecture arm64` to select a build. The local testing build goes to `dist/preview/` and can run alongside the stable app with separate tasks and settings. The Mac build defaults to the host architecture. On an Apple silicon Mac, run `GOARCH=amd64 scripts/build-macos.sh` to build the Intel version in `dist/amd64/`.
 
 For development, pass `-data-dir <directory>` to `TodoX.exe` or `dist/TodoX.app/Contents/MacOS/TodoX` to use a separate database. On Windows, the stable executable registers the per-user `TODOX_HOME` when run with the default data directory so EditorX can find it. Set `TODOX_REGISTER_COMMAND=0` to disable registration. On Mac, use `open -b io.github.yuands9.todox` to open the installed stable app.
 
@@ -95,5 +98,7 @@ For development, pass `-data-dir <directory>` to `TodoX.exe` or `dist/TodoX.app/
 
 [win]: https://github.com/Yuands9/todox/releases/latest/download/TodoX.exe
 [win-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-windows-x64.zip
+[win-arm]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-arm64.exe
+[win-arm-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-windows-arm64.zip
 [mac-arm]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-arm64.zip
 [mac-intel]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-amd64.zip

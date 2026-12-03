@@ -14,8 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, macos-15-intel]
+        os: [windows-2025, windows-11-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,12 +24,41 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - run: go test -count=1 ./...
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
           ./scripts/build.ps1
           ./scripts/build.ps1 -Preview
+      - name: Start the native Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $architecture = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
+          if ((go env GOHOSTARCH) -ne $architecture) { throw 'Runner is not using native Go' }
+          $name = if ($architecture -eq 'arm64') { 'TodoX-arm64.exe' } else { 'TodoX.exe' }
+          $data = Join-Path $env:RUNNER_TEMP 'todox-startup'
+          $db = Join-Path $data 'todox.db'
+          $process = Start-Process -FilePath (Join-Path $PWD "dist/$name") -ArgumentList ('-data-dir "{0}"' -f $data) -PassThru
+          try {
+              $deadline = (Get-Date).AddSeconds(30)
+              do {
+                  $process.Refresh()
+                  if ($process.HasExited) { throw "TodoX exited at startup ($($process.ExitCode))" }
+                  if ($process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $db)) { break }
+                  Start-Sleep -Milliseconds 300
+              } while ((Get-Date) -lt $deadline)
+              if ($process.MainWindowHandle -eq 0 -or !(Test-Path -LiteralPath $db)) {
+                  throw 'TodoX did not open a native window and create its database'
+              }
+              $header = Get-Content -LiteralPath $db -AsByteStream -TotalCount 16
+              if ([Text.Encoding]::ASCII.GetString([byte[]]$header).TrimEnd([char]0) -ne 'SQLite format 3') {
+                  throw 'TodoX did not create a valid SQLite database'
+              }
+          } finally {
+              if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+          }
       - if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -37,11 +67,11 @@ jobs:
       - if: startsWith(github.ref, 'refs/heads/release/') && runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
-          name: TodoX-windows-x64
+          name: TodoX-${{ matrix.os }}
           if-no-files-found: error
           path: |
-            dist/TodoX.exe
-            dist/TodoX-windows-x64.zip
+            dist/TodoX*.exe
+            dist/TodoX-windows-*.zip
       - if: startsWith(github.ref, 'refs/heads/release/') && runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:

@@ -38,8 +38,8 @@ func TestUpdateSettingsHistoryAndDialog(t *testing.T) {
 		switch query := request.URL.Query(); {
 		case query.Get("per_page") == "20":
 			updateRequests.Add(1)
-			body = fmt.Sprintf(`[{"tag_name":%q,"body":"### 本次改进\n- 测试更新说明","assets":[{"name":"TodoX.exe","size":4096,"state":"uploaded","digest":%q,"browser_download_url":%q}]}]`,
-				newer, "sha256:"+strings.Repeat("a", 64), todoReleasesPage+"/download/"+newer+"/TodoX.exe")
+			body = fmt.Sprintf(`[{"tag_name":%q,"body":"### 本次改进\n- 测试更新说明","assets":[{"name":%q,"size":4096,"state":"uploaded","digest":%q,"browser_download_url":%q}]}]`,
+				newer, updateExecutable, "sha256:"+strings.Repeat("a", 64), todoReleasesPage+"/download/"+newer+"/"+updateExecutable)
 		case query.Get("per_page") == "5" && query.Get("page") == "1":
 			firstPage.Add(1)
 			header.Set("Link", `<https://api.github.com/repos/Yuands9/todox/releases?per_page=5&page=2>; rel="next"`)

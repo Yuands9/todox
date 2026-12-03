@@ -12,12 +12,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
-const updateExecutable = "TodoX.exe"
+var updateExecutable, todoUpdateMachine = todoWindowsUpdateAsset(runtime.GOARCH)
+
+func todoWindowsUpdateAsset(arch string) (string, uint16) {
+	if arch == "arm64" {
+		return "TodoX-arm64.exe", pe.IMAGE_FILE_MACHINE_ARM64
+	}
+	return "TodoX.exe", pe.IMAGE_FILE_MACHINE_AMD64
+}
 
 func (release todoRelease) executable() (todoReleaseAsset, bool) {
 	return release.updateAsset(updateExecutable)
@@ -50,9 +58,9 @@ func validateWindowsUpdate(path string) error {
 	}
 	defer file.Close()
 	_, isPE64 := file.OptionalHeader.(*pe.OptionalHeader64)
-	if file.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || !isPE64 ||
+	if file.Machine != todoUpdateMachine || !isPE64 ||
 		file.Characteristics&pe.IMAGE_FILE_DLL != 0 || file.Characteristics&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 {
-		return errors.New("更新文件与 Windows x64 不兼容")
+		return errors.New("更新文件与当前 Windows 架构不兼容")
 	}
 	return nil
 }

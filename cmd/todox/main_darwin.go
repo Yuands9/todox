@@ -76,6 +76,11 @@ func main() {
 		return
 	}
 	err := runMac(*dir)
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
+		message := C.CString(fmt.Sprintf("无法写入 TodoX 数据目录。请在 Finder 的“显示简介 → 共享与权限”中检查当前账号对该目录及其上一级目录的访问权限。原数据仍保留。\n%v", err))
+		C.TXShowStartupError(message)
+		C.free(unsafe.Pointer(message))
+	}
 	if err == nil {
 		err = finishMacInstall()
 	}
@@ -86,7 +91,7 @@ func main() {
 }
 func runMac(dir string) error {
 	if dir == "" {
-		base, err := os.UserConfigDir()
+		home, err := macAccountHome()
 		if err != nil {
 			return err
 		}
@@ -94,7 +99,10 @@ func runMac(dir string) error {
 		if buildChannel == "preview" {
 			name += "-Preview"
 		}
-		dir = filepath.Join(base, name)
+		dir, err = macTodoXDataRoot(home, name)
+		if err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err

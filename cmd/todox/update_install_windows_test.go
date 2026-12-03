@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"debug/pe"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,15 @@ import (
 	"path/filepath"
 	"testing"
 )
+
+func TestWindowsUpdateAssetMatchesArchitecture(t *testing.T) {
+	if name, machine := todoWindowsUpdateAsset("amd64"); name != "TodoX.exe" || machine != pe.IMAGE_FILE_MACHINE_AMD64 {
+		t.Fatalf("x64 update target = %q, %#x", name, machine)
+	}
+	if name, machine := todoWindowsUpdateAsset("arm64"); name != "TodoX-arm64.exe" || machine != pe.IMAGE_FILE_MACHINE_ARM64 {
+		t.Fatalf("ARM64 update target = %q, %#x", name, machine)
+	}
+}
 
 func TestReceiveTodoUpdateAndRollback(t *testing.T) {
 	testExe, err := os.Executable()

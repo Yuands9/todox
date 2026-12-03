@@ -1,6 +1,7 @@
 #pragma once
 
 void TXRun(void);
+void TXShowStartupError(const char *message);
 void TXActivateExisting(const char *dir);
 char *TXReplacementDirectory(const char *parent, char **message);
 #ifdef __OBJC__

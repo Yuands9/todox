@@ -26,6 +26,14 @@ static void TXReport(NSString *text) {
     if (NSThread.isMainThread) show(); else dispatch_async(dispatch_get_main_queue(), show);
 }
 
+void TXShowStartupError(const char *message) {
+    @autoreleasepool {
+        [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApplication.sharedApplication activateIgnoringOtherApps:YES];
+        TXReport([NSString stringWithUTF8String:message]);
+    }
+}
+
 static id invoke(NSString *op, NSDictionary *args) {
     BOOL quiet=[op isEqual:@"quietUpdate"]; if(quiet)op=@"update";
     NSError *error = nil;

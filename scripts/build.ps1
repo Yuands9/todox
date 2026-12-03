@@ -1,12 +1,19 @@
-param([string]$Go = 'go', [string]$Version = '', [switch]$Preview)
+param([string]$Go = 'go', [string]$Version = '', [ValidateSet('amd64', 'arm64')][string]$Architecture, [switch]$Preview)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $stagedExe = $null
+$previousOS = $env:GOOS
+$previousArchitecture = $env:GOARCH
+$previousCGO = $env:CGO_ENABLED
+$hostArchitecture = (& $Go env GOHOSTARCH)
+if (!$Architecture) { $Architecture = $hostArchitecture }
+if ($Architecture -notin @('amd64', 'arm64')) { throw 'Choose Windows amd64 or arm64.' }
+$archName = if ($Architecture -eq 'arm64') { 'arm64' } else { 'x64' }
 Push-Location -LiteralPath $root
 try {
     $env:GOOS = 'windows'
-    $env:GOARCH = 'amd64'
+    $env:GOARCH = $Architecture
     $env:CGO_ENABLED = '0'
     $dist = Join-Path $root 'dist'
     $product = 'TodoX'
@@ -16,7 +23,8 @@ try {
     }
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-    $exe = Join-Path $dist "$product.exe"
+    $fileName = if ($Architecture -eq 'arm64') { "$product-arm64.exe" } else { "$product.exe" }
+    $exe = Join-Path $dist $fileName
     $stagedExe = Join-Path $dist ("TodoX-build-{0}.exe" -f [Guid]::NewGuid().ToString('N'))
     $buildDate = Get-Date -Format 'yyyy-MM-dd'
     $buildFlags = "-s -w -H windowsgui -X main.todoBuild=$buildDate"
@@ -34,12 +42,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'TodoX build failed' }
     try {
         $env:GOOS = (& $Go env GOHOSTOS)
-        $env:GOARCH = (& $Go env GOHOSTARCH)
+        $env:GOARCH = $hostArchitecture
         & $Go run ./tools/package -version $Version -name $product $stagedExe
         if ($LASTEXITCODE -ne 0) { throw 'TodoX resource packaging failed' }
     } finally {
         $env:GOOS = 'windows'
-        $env:GOARCH = 'amd64'
+        $env:GOARCH = $Architecture
     }
     Move-Item -LiteralPath $stagedExe -Destination $exe -Force
 
@@ -68,12 +76,15 @@ try {
     $sections += Get-Content -LiteralPath (Join-Path $root 'cmd/todox/assets/pinyin-LICENSE.txt') -Raw -Encoding UTF8
     [System.IO.File]::WriteAllLines($notices, [string[]]$sections, [System.Text.Encoding]::UTF8)
 
-    $archive = Join-Path $dist "$product-windows-x64.zip"
+    $archive = Join-Path $dist "$product-windows-$archName.zip"
     Compress-Archive -LiteralPath @($exe, (Join-Path $root 'README.md'), (Join-Path $root 'README.en.md'), $notices) -DestinationPath $archive -Force
     Get-FileHash -LiteralPath $archive -Algorithm SHA256
 } finally {
     if ($stagedExe -and (Test-Path -LiteralPath $stagedExe)) {
         Remove-Item -LiteralPath $stagedExe -Force
     }
+    $env:GOOS = $previousOS
+    $env:GOARCH = $previousArchitecture
+    $env:CGO_ENABLED = $previousCGO
     Pop-Location
 }

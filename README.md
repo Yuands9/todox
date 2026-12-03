@@ -5,7 +5,7 @@
   </picture>
   <h1>TodoX</h1>
   <p><strong>从桌面浮球记下待办，在工作台安排今天。</strong></p>
-  <p>Windows x64 · macOS 13 及以上 · 本地 SQLite 存储</p>
+  <p>Windows x64 / ARM64 · macOS 13 及以上 · 本地 SQLite 存储</p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
 </div>
 
@@ -13,13 +13,14 @@
 
 | 平台 | 正式版 |
 | --- | --- |
-| Windows x64 | [EXE][win] · [ZIP][win-zip] |
+| Windows 10/11 · Intel 或 AMD（x64） | [EXE][win] · [ZIP][win-zip] |
+| Windows 11 · ARM64 | [EXE][win-arm] · [ZIP][win-arm-zip] |
 | Mac · Apple 芯片（M 系列） | [下载 ZIP][mac-arm] |
 | Mac · Intel 处理器 | [下载 ZIP][mac-intel] |
 
 以上链接指向 GitHub 最新发行版。国内下载也可以在 CNB 选择同名文件。[CNB 镜像](https://cnb.cool/yuands9/todox/-/releases) · [GitHub 版本记录](https://github.com/Yuands9/todox/releases)
 
-- **Windows**　双击 `TodoX.exe` 即可运行。使用 ZIP 时，先解压，再打开里面的 EXE。更新入口在「设置 → 更新」。
+- **Windows**　双击对应的 `TodoX.exe` 或 `TodoX-arm64.exe` 即可运行。使用 ZIP 时，先解压，再打开里面的 EXE。更新入口在「设置 → 更新」。
 - **Mac**　在苹果菜单的「关于本机」查看芯片。解压对应的 ZIP，将 `TodoX.app` 拖入「应用程序」后打开。当前发行包使用本机 ad-hoc 签名，尚未经过 Apple 公证。若系统提示无法验证开发者，确认文件来自本项目发行页后，可在「系统设置 → 隐私与安全性」中允许打开。更新入口在「设置 → 更新」，会校验下载包的大小、SHA-256、应用标识和代码签名。
 
 ## 记下第一条任务
@@ -57,6 +58,8 @@
 | Windows | `%LOCALAPPDATA%\TodoX` | `%LOCALAPPDATA%\TodoX-Preview` |
 | Mac | `~/Library/Application Support/TodoX` | `~/Library/Application Support/TodoX-Preview` |
 
+Mac 首次启动时，如果系统不允许创建尚不存在的默认目录，稳定版会使用 `~/.local/share/TodoX`，预览版会使用 `~/.local/share/TodoX-Preview`。在设置中可以打开实际数据目录。
+
 迁移电脑或切换系统时，可用 TodoX 导出的备份 ZIP 转移任务、项目、步骤、附件和设置。
 
 1. 在原电脑打开「设置 → 存储管理」，导出备份 ZIP。
@@ -71,7 +74,7 @@
 
 两个平台均需 Go 1.26 或更新版本。以下命令在仓库根目录运行。
 
-**Windows x64 · PowerShell**
+**Windows x64 / ARM64 · PowerShell**
 
 ```powershell
 go test ./...
@@ -87,7 +90,7 @@ scripts/build-macos.sh
 scripts/build-macos.sh --preview
 ```
 
-正式版输出到 `dist/`。本地测试用的独立预览版输出到 `dist/preview/`，可与正式版同时运行，任务和设置各自保存。Mac 默认构建本机架构。在 Apple 芯片 Mac 上，`GOARCH=amd64 scripts/build-macos.sh` 可生成 Intel 版并输出到 `dist/amd64/`。
+正式版输出到 `dist/`。Windows 默认使用本机架构，也可用 `-Architecture amd64` 或 `-Architecture arm64` 指定。本地测试用的独立预览版输出到 `dist/preview/`，可与正式版同时运行，任务和设置各自保存。Mac 默认构建本机架构。在 Apple 芯片 Mac 上，`GOARCH=amd64 scripts/build-macos.sh` 可生成 Intel 版并输出到 `dist/amd64/`。
 
 开发时可用 `TodoX.exe -data-dir <目录>` 或 `dist/TodoX.app/Contents/MacOS/TodoX -data-dir <目录>` 指定独立数据目录。Windows 正式版使用默认数据目录时，会注册用户级 `TODOX_HOME` 供 EditorX 发现；设置 `TODOX_REGISTER_COMMAND=0` 可以关闭注册。Mac 上可用 `open -b io.github.yuands9.todox` 唤起已安装的正式版。
 
@@ -95,5 +98,7 @@ scripts/build-macos.sh --preview
 
 [win]: https://github.com/Yuands9/todox/releases/latest/download/TodoX.exe
 [win-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-windows-x64.zip
+[win-arm]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-arm64.exe
+[win-arm-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-windows-arm64.zip
 [mac-arm]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-arm64.zip
 [mac-intel]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-amd64.zip
