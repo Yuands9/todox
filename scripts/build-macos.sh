@@ -101,13 +101,12 @@ if [[ "$channel" == stable && -n "${TODOX_MAC_SIGN_IDENTITY:-}${TODOX_MAC_NOTARY
     fi
     xcrun stapler staple "$app"
     xcrun stapler validate "$app"
-    # Preserve the stapled ticket in the exact ZIP users download.
-    ditto -c -k --keepParent "$app" "$stage/$archive"
 else
     codesign --force --sign - "$app"
-    ditto --norsrc --noextattr -c -k --keepParent "$app" "$stage/$archive"
 fi
 codesign --verify --strict "$app"
+# Existing TodoX updaters expect bundle files only, without AppleDouble entries.
+ditto --norsrc --noextattr -c -k --keepParent "$app" "$stage/$archive"
 # Keep the installed bundle available throughout replacement. BSD mv cannot
 # atomically replace a nonempty directory, so use the native exchange syscall.
 clang -x c - -o "$stage/publish" <<'C'

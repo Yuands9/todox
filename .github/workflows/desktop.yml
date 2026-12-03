@@ -141,7 +141,9 @@ jobs:
           smoke_dir=$(mktemp -d "$RUNNER_TEMP/todox-startup.XXXXXX")
           package_dir=dist
           if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then package_dir=downloaded-packages; fi
-          ditto -x -k "$package_dir/TodoX-macos-$arch.zip" "$smoke_dir"
+          package="$package_dir/TodoX-macos-$arch.zip"
+          unzip -Z1 "$package" | awk '$0 != "TodoX.app" && index($0, "TodoX.app/") != 1 { exit 1 }'
+          ditto -x -k "$package" "$smoke_dir"
           bundle="$smoke_dir/TodoX.app"
           binary="$bundle/Contents/MacOS/TodoX"
           codesign --verify --strict "$bundle"
