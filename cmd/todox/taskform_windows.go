@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ type taskForm struct {
 	section                                string
 	remindAt, originalReminder             string
 	otherReminders, originalOtherReminders []string
+	repeatInterval                         string
 	literalTitle                           string
 	aiText                                 string
 	aiOpen                                 bool
@@ -48,7 +50,8 @@ type taskForm struct {
 func (form *taskForm) dirty() bool {
 	return strings.TrimSpace(form.aiText) != "" || form.task.Title != form.original.Title || form.task.Notes != form.original.Notes ||
 		form.task.Source != form.original.Source || form.task.Due != form.original.Due || form.task.CategoryID != form.original.CategoryID ||
-		form.task.Repeat != form.original.Repeat || form.remindAt != form.originalReminder ||
+		form.task.Repeat != form.original.Repeat || form.task.RepeatDays != form.original.RepeatDays ||
+		(form.task.Repeat == todo.EveryNDays && form.repeatInterval != strconv.Itoa(form.original.RepeatInterval)) || form.remindAt != form.originalReminder ||
 		!slices.Equal(form.otherReminders, form.originalOtherReminders) ||
 		form.task.ProjectID != form.original.ProjectID || form.task.ProjectPhaseID != form.original.ProjectPhaseID ||
 		!slices.Equal(form.task.Steps, form.original.Steps) ||
@@ -81,6 +84,9 @@ func (m *model) openTask(id int64) bool {
 	original := task
 	original.Steps, original.Attachments = slices.Clone(task.Steps), slices.Clone(task.Attachments)
 	form := &taskForm{task: task, original: original, section: "内容"}
+	if task.RepeatInterval > 0 {
+		form.repeatInterval = strconv.Itoa(task.RepeatInterval)
+	}
 	form.loadReminders(task)
 	if m.draft != nil {
 		m.closeAttachmentImage(m.draft)
@@ -218,7 +224,7 @@ func (m *model) taskView(c ui.C, compact bool) {
 			}, func() { m.confirmDiscard, m.quitPending = false, false })
 		}
 		if m.confirmDelete {
-			m.taskConfirmation(c.Key("delete"), "删除任务及其步骤和附件？", "确认删除", func() {
+			m.taskConfirmation(c.Key("delete"), "将任务、步骤和附件移入回收站？", "确认删除", func() {
 				m.deleteTask(task.ID)
 			}, func() { m.confirmDelete = false })
 		}
@@ -276,7 +282,7 @@ func (m *model) taskView(c ui.C, compact bool) {
 }
 
 func (m *model) deleteTask(id int64) bool {
-	if !m.report(m.store.Delete(id), "") {
+	if !m.report(m.store.TrashTask(id, time.Now()), "") {
 		return false
 	}
 	if m.draft != nil && m.draft.task.ID == id {
@@ -289,7 +295,8 @@ func (m *model) deleteTask(id int64) bool {
 			m.notification = nil
 		}
 	}
-	m.report(nil, "已删除任务")
+	m.lastTrashedTask = id
+	m.report(nil, "任务已移入回收站")
 	m.forgetTask(id)
 	m.reschedule()
 	return true
@@ -356,12 +363,15 @@ func (m *model) taskConfirmation(c ui.C, text, button string, confirm, cancel fu
 }
 
 func repeatLabel(repeat todo.Repeat) string {
-	return [...]string{"不重复", "每天", "每周"}[repeat]
+	return [...]string{"不重复", "每天", "每周", "工作日（周一至周五）", "指定星期", "每月", "每隔 N 天"}[repeat]
 }
 
 func (m *model) saveTask(form *taskForm) {
 	now := time.Now()
 	task := form.task
+	if task.Repeat == todo.EveryNDays {
+		task.RepeatInterval, _ = strconv.Atoi(strings.TrimSpace(form.repeatInterval))
+	}
 	reminder := form.remindAt
 	if entry, ok := form.quickEntry(now); ok {
 		applyQuickEntry(&task, &reminder, entry)

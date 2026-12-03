@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +17,33 @@ type updateTestTransport func(*http.Request) (*http.Response, error)
 
 func (transport updateTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return transport(request)
+}
+
+func TestUpdateClientsUseRequestContextForProxyLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, route := range []struct {
+		name, address string
+		client        *http.Client
+	}{
+		{"检查更新", todoReleaseAPI, todoReleaseHTTP},
+		{"GitHub 下载", todoGitHub, githubUpdateHTTP},
+		{"CNB 下载", todoCNB, cnbUpdateHTTP},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			transport, ok := route.client.Transport.(*http.Transport)
+			if !ok || transport.Proxy == nil {
+				t.Fatal("the update client has no proxy resolver")
+			}
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, route.address, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := transport.Proxy(request); !errors.Is(err, context.Canceled) {
+				t.Fatalf("proxy lookup did not stop after cancellation: %v", err)
+			}
+		})
+	}
 }
 
 func TestTodoReleaseUsesCNBWhenGitHubIsUnavailable(t *testing.T) {

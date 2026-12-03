@@ -52,9 +52,9 @@ Remove-Item Env:TODOX_PREVIEW_DESKTOP_TEST
 
 ## 发布复核
 
-1. 对同一份源码运行 Windows x64、macOS Apple 芯片和 macOS Intel 的全量测试。使用对应平台的脚本分别构建正式版和预览版。
-2. 确认 ZIP 内的 `TodoX.exe` 与单独 EXE 的 SHA-256 相同。把正式 EXE、ZIP 和独立预览 EXE 的校验值写入发布说明。
-3. GitHub 和 CNB 使用同一发行标签和同一批附件。公开发行后检查三种架构的附件名、大小和 SHA-256，再在 GitHub 不可访问时验证 CNB 的版本检查与下载。
+1. 对同一份源码运行 Windows x64、macOS Apple 芯片和 macOS Intel 的全量测试。使用对应平台的脚本构建正式版。
+2. 确认 ZIP 内的 `TodoX.exe` 与单独 EXE 的 SHA-256 相同，并在本地记录四个正式包的大小和 SHA-256。
+3. GitHub 和 CNB 使用同一发行标签，只上传 `TodoX.exe`、`TodoX-windows-x64.zip`、`TodoX-macos-arm64.zip` 和 `TodoX-macos-amd64.zip`。Preview 和 `SHA256SUMS.txt` 留在本地。公开发行后核对两处附件的文件名、大小和 SHA-256，再在 GitHub 不可访问时验证 CNB 的版本检查与下载。
 4. 文档和测试可在发布后向 `main` 提交。已发布的标签用于定位对应二进制源码。
 
 ## macOS 验证

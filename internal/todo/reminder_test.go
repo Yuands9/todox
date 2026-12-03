@@ -140,7 +140,7 @@ func TestReminderMigrationKeepsExistingDeliveryState(t *testing.T) {
 	if err := store.MarkNotified(id, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(removeCategoriesForLegacyFixture + `DROP TABLE task_reminders; PRAGMA user_version=3;`); err != nil {
+	if _, err := store.db.Exec(removePlanningForLegacyFixture + removeCategoriesForLegacyFixture + `DROP TABLE task_reminders; PRAGMA user_version=3;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

@@ -737,6 +737,7 @@ func (m *model) applyRestore() {
 				m.closeSettings()
 				m.resetUpdateCheck()
 				m.undoSchedule, m.schedulingTaskID = nil, 0
+				m.lastTrashedTask, m.batchSelection = 0, nil
 				m.reminderTaskID = 0
 				m.projectPage = projectPage{}
 				m.applyTheme()

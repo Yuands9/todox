@@ -20,7 +20,7 @@ const (
 	updateInterval     = 6 * time.Hour
 )
 
-var todoVersion = "0.2.24"
+var todoVersion = "0.2.25"
 var todoBuild = "本地开发构建"
 
 type todoRelease struct {
@@ -40,6 +40,7 @@ type todoReleaseAsset struct {
 }
 
 var todoReleaseHTTP = &http.Client{
+	Transport:     todoUpdateTransport,
 	Timeout:       12 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }

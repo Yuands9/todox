@@ -233,8 +233,29 @@ func (m *model) taskActions(task todo.Task) []taskAction {
 		return []taskAction{{"恢复归档", func() { m.archiveTask(task, false) }}}
 	}
 	var actions []taskAction
+	if !task.ProjectFollowUp && (task.State == todo.Pending || task.State == todo.Active) {
+		planned := task.PlannedOn == time.Now().Format(todo.DateLayout)
+		label := "加入今天"
+		if planned {
+			label = "移出今日计划"
+		}
+		actions = append(actions, taskAction{label, func() {
+			if m.report(m.store.PlanToday(task.ID, !planned, time.Now()), "已更新今日计划") {
+				m.refreshTask(task.ID)
+			}
+		}})
+	}
 	stageIndex := slices.IndexFunc(m.stages, func(stage todo.Stage) bool { return stage.ID == task.StageID })
 	if task.State != todo.Done {
+		if task.Repeat != todo.NoRepeat {
+			actions = append(actions, taskAction{"跳过本次", func() {
+				if m.report(m.store.SkipOccurrence(task.ID, time.Now()), "已跳过本次，保留下次排期") {
+					m.dismissDraft()
+					m.reload()
+					m.reschedule()
+				}
+			}})
+		}
 		if next, label, ok := m.nextTaskStage(task); ok {
 			actions = append(actions, taskAction{label, func() { m.setState(task, todo.Active, next.ID) }})
 		}

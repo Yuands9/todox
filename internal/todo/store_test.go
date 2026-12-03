@@ -21,7 +21,7 @@ func TestUrgentMigrationAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(removeCategoriesForLegacyFixture + `
+	if _, err := store.db.Exec(removePlanningForLegacyFixture + removeCategoriesForLegacyFixture + `
 		DROP INDEX tasks_by_project;
 		ALTER TABLE tasks DROP COLUMN project_follow_up;
 		ALTER TABLE tasks DROP COLUMN project_phase_id;

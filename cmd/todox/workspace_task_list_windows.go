@@ -77,6 +77,18 @@ func (m *model) drawWorkspaceRows(c ui.C, list *workspaceTaskList, tasks []todo.
 		content := rows[row.Index]
 		row.Element.PadBottom(8).Children(func() {
 			if content.task != nil {
+				if window == workbenchCards && list.view == "列表" && m.batchSelection != nil {
+					id := content.task.ID
+					checked := m.batchSelection[id]
+					if checked == nil {
+						checked = new(bool)
+						m.batchSelection[id] = checked
+					}
+					if ui.Checkbox(row.C.Part("select"), checked, "选择 "+content.task.Title).Changed() {
+						row.C.After(m.repaint)
+					}
+					return
+				}
 				m.taskCard(row.C, *content.task, window, false)
 				return
 			}
@@ -127,10 +139,10 @@ func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []work
 		}
 		return rows
 	}
-	var groups [5][]workspaceRow
+	var groups [6][]workspaceRow
 	for index := range tasks {
 		task := &tasks[index]
-		group := 4
+		group := 5
 		switch {
 		case task.ProjectFollowUp:
 			group = 0
@@ -140,10 +152,12 @@ func workspaceRows(tasks []todo.Task, filter, view string, now time.Time) []work
 			group = 2
 		case task.Due == day:
 			group = 3
+		case task.PlannedOn == day:
+			group = 4
 		}
 		groups[group] = append(groups[group], workspaceRow{task: task})
 	}
-	for index, name := range []string{"待跟进", "加急", "已逾期", "今日交付", "今日开始"} {
+	for index, name := range []string{"待跟进", "加急", "已逾期", "今日交付", "计划今天做", "今日开始"} {
 		if len(groups[index]) > 0 {
 			rows = append(rows, workspaceRow{label: name, count: len(groups[index]), alert: index == 1 || index == 2})
 			rows = append(rows, groups[index]...)

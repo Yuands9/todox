@@ -25,6 +25,9 @@
 @property NSTextField *titleField, *source, *due, *scheduleLabel;
 @property NSButton *applySchedule, *keepLiteral, *urgent, *aiButton;
 @property NSPopUpButton *repeat, *project, *phase, *category;
+@property NSArray<NSButton *> *repeatWeekdays;
+@property NSTextField *repeatInterval;
+@property NSStackView *repeatWeekdayRow, *repeatIntervalRow;
 @property NSScrollView *notes, *input;
 @property NSTabView *tabs;
 @property NSMutableArray<NSMutableDictionary *> *steps;
@@ -208,7 +211,7 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
     self.due.editable = NO;
     self.due.bezeled = YES;
     self.due.bezelStyle = NSTextFieldRoundedBezel;
-    self.repeat = TXPopup(@[@"不重复",@"每天",@"每周"],nil,NULL);
+    self.repeat = TXPopup(@[@"不重复",@"每天",@"每周",@"工作日（周一至周五）",@"指定星期",@"每月",@"每隔 N 天"],self,@selector(repeatChanged:));
     [self.repeat selectItemAtIndex:[self.task[@"Repeat"] integerValue]];
     if (followUp) {
         self.project.enabled = NO; self.phase.enabled = NO; self.repeat.enabled = NO;
@@ -227,6 +230,19 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
         }
         [due addArrangedSubview:TXStack(NO,dates)];
         [self row:@"任务重复" field:self.repeat in:due];
+        NSMutableArray<NSButton *> *weekdays = [NSMutableArray new];
+        for (NSString *title in @[@"周一",@"周二",@"周三",@"周四",@"周五",@"周六",@"周日"]) {
+            NSButton *day = [NSButton checkboxWithTitle:title target:nil action:NULL];
+            day.state = ([self.task[@"RepeatDays"] integerValue] & (1 << weekdays.count)) != 0;
+            [weekdays addObject:day];
+        }
+        self.repeatWeekdays = weekdays;
+        self.repeatWeekdayRow = TXStack(NO,weekdays);
+        self.repeatInterval = TXField([self.task[@"RepeatInterval"] integerValue] ? [self.task[@"RepeatInterval"] stringValue] : @"",@"天数（1–365）");
+        self.repeatIntervalRow = TXStack(NO,@[TXLabel(@"每隔"),self.repeatInterval,TXLabel(@"天")]);
+        [schedule addArrangedSubview:self.repeatWeekdayRow];
+        [schedule addArrangedSubview:self.repeatIntervalRow];
+        [self repeatChanged:nil];
     }
     NSStackView *reminders = TXEditorGroup(schedule,followUp ? @"跟进时间" : @"提醒时间",followUp ? 155 : 188);
     self.reminderTable = [self table:@"提醒时间列表" container:reminders height:91];
@@ -360,7 +376,7 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
 - (void)deleteTask:(id)sender {
     NSAlert *confirm = [NSAlert new];
     confirm.alertStyle = NSAlertStyleWarning;
-    confirm.messageText = @"删除任务及其步骤和附件？";
+    confirm.messageText = @"将任务、步骤和附件移入回收站？";
     [confirm addButtonWithTitle:@"取消"];
     NSButton *remove = [confirm addButtonWithTitle:@"确认删除"];
     remove.hasDestructiveAction = YES;
@@ -606,10 +622,18 @@ static NSStackView *TXEditorGroup(NSStackView *page, NSString *title, CGFloat he
     }];
     [queue addOperation:self.aiWork];
 }
+- (void)repeatChanged:(id)sender {
+    self.repeatWeekdayRow.hidden = self.repeat.indexOfSelectedItem != 4;
+    self.repeatIntervalRow.hidden = self.repeat.indexOfSelectedItem != 6;
+}
 - (NSDictionary *)values {
+    NSInteger weekdays = 0;
+    for (NSUInteger i = 0; i < self.repeatWeekdays.count; i++) if (self.repeatWeekdays[i].state == NSControlStateValueOn) weekdays |= 1 << i;
+    NSString *intervalText = [self.repeatInterval.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSInteger interval = [intervalText rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound ? intervalText.integerValue : 0;
     return @{@"Title":self.titleField.stringValue,@"Notes":[((NSTextView *)self.notes.documentView).string copy],
         @"Source":self.source.stringValue,@"Due":self.due.stringValue,@"Reminders":[self.reminderTimes copy],
-        @"Repeat":@(self.repeat.indexOfSelectedItem),@"Urgent":TXBool(self.urgent.state==NSControlStateValueOn),
+        @"Repeat":@(self.repeat.indexOfSelectedItem),@"RepeatDays":@(weekdays),@"RepeatInterval":@(interval),@"Urgent":TXBool(self.urgent.state==NSControlStateValueOn),
         @"CategoryID":self.category.selectedItem.representedObject ?: @0,
         @"ProjectID":self.project.selectedItem.representedObject ?: @0,@"ProjectPhaseID":self.phase.selectedItem.representedObject ?: @0,
         @"Steps":[[NSArray alloc] initWithArray:self.steps copyItems:YES],@"files":[self.files copy]};

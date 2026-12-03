@@ -3,7 +3,9 @@ module todox
 go 1.26.0
 
 require (
+	github.com/arran4/golang-ical v0.3.8
 	github.com/mozillazg/go-pinyin v0.21.0
+	github.com/teambition/rrule-go v1.8.2
 	github.com/vivaui/viva v0.6.10
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0

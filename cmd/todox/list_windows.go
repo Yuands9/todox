@@ -74,6 +74,12 @@ func (m *model) listFilterCategories(c ui.C, now time.Time, collapsed bool) {
 				m.repaint()
 			}
 		}
+		if m.sidebarFilterRow(c.Part("trash"), "回收站", "回收站", len(m.trash), trashIcon, 0, 42, collapsed, m.filter == "回收站") {
+			c.After(func() {
+				m.filter, m.tab = "回收站", "列表"
+				m.reloadTrash()
+			})
+		}
 		ui.Row(c.Part("divider")).FillWidth().Height(1).MarginY(4).Background(m.theme.Border)
 		if !collapsed {
 			ui.Text(c.Part("category-heading"), "分类").PadLeft(9).FontSize(12).Muted()
@@ -99,6 +105,24 @@ func (m *model) listFilterCategories(c ui.C, now time.Time, collapsed bool) {
 			if m.sidebarFilterRow(row, category.Name, description, count, categoryIcon, category.Color, 38, collapsed, m.categoryFilter == category.ID) {
 				m.categoryFilter = category.ID
 				m.repaint()
+			}
+		}
+		if len(m.savedTaskFilters) > 0 && !collapsed {
+			ui.Text(c.Part("saved-heading"), "已保存筛选").PadLeft(9).FontSize(12).Muted()
+		}
+		for _, filter := range m.savedTaskFilters {
+			row := c.Part("saved").Key(filter.Name)
+			button := ui.Button(row, filter.Name).Icon(settingsSearchIcon).Ghost().FillWidth().Height(34).Tooltip(filter.Name)
+			if collapsed {
+				button.IconOnly()
+			}
+			if button.Clicked() {
+				c.After(func() {
+					m.advancedTaskFilter, m.advancedTaskFilterOpen = filter, true
+					m.categoryFilter, m.filter, m.tab = filter.CategoryID, filter.Status, "列表"
+					m.batchSelection = nil
+					m.repaint()
+				})
 			}
 		}
 	})

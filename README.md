@@ -11,17 +11,16 @@
 
 ## 下载与安装
 
-| 平台 | 正式版 | 独立预览版 |
-| --- | --- | --- |
-| Windows x64 | [EXE][win] · [ZIP][win-zip] | [EXE][win-preview] · [ZIP][win-preview-zip] |
-| Mac · Apple 芯片（M 系列） | [下载 ZIP][mac-arm] | [下载 ZIP][mac-arm-preview] |
-| Mac · Intel 处理器 | [下载 ZIP][mac-intel] | [下载 ZIP][mac-intel-preview] |
+| 平台 | 正式版 |
+| --- | --- |
+| Windows x64 | [EXE][win] · [ZIP][win-zip] |
+| Mac · Apple 芯片（M 系列） | [下载 ZIP][mac-arm] |
+| Mac · Intel 处理器 | [下载 ZIP][mac-intel] |
 
 以上链接指向 GitHub 最新发行版。国内下载也可以在 CNB 选择同名文件。[CNB 镜像](https://cnb.cool/yuands9/todox/-/releases) · [GitHub 版本记录](https://github.com/Yuands9/todox/releases)
 
 - **Windows**　双击 `TodoX.exe` 即可运行。使用 ZIP 时，先解压，再打开里面的 EXE。更新入口在「设置 → 更新」。
 - **Mac**　在苹果菜单的「关于本机」查看芯片。解压对应的 ZIP，将 `TodoX.app` 拖入「应用程序」后打开。当前发行包使用本机 ad-hoc 签名，尚未经过 Apple 公证。若系统提示无法验证开发者，确认文件来自本项目发行页后，可在「系统设置 → 隐私与安全性」中允许打开。更新入口在「设置 → 更新」，会校验下载包的大小、SHA-256、应用标识和代码签名。
-- **预览版**　可与正式版同时运行，任务和设置各自保存。预览版首次启动时浮球和全局快捷键默认关闭，可在设置中开启。
 
 ## 记下第一条任务
 
@@ -39,7 +38,8 @@
 
 ![TodoX 深色工作台按加急、逾期和今日交付分组显示待办](docs/images/workbench.png)
 
-- **安排任务**　列表、看板、日历和完成记录共享同一组任务。灰色「未开始」、蓝色「进行中」、绿色「已完成」和琥珀色「已搁置」标签帮助区分状态。在任务编辑器的「排期」中可分别设置交付日期和多条提醒，可手输或用日历选择。任务支持加急、步骤、归档和按天或按周重复。
+- **安排任务**　列表、看板、日历和完成记录共享同一组任务。用「加入今天」安排当天要做的事项，同时保留交付日期。在「排期」中可分别设置交付日期和多条提醒，支持每天、每周、工作日、指定星期、每月及每隔几天重复。日历可切换周视图和月视图，也能只读显示 `.ics` 文件中的日程。
+- **整理清单**　在列表中组合状态、分类、项目和日期，常用筛选可保存到侧栏。用「批量操作」更换分类、改交付日期或归档。删除的任务可以从回收站单条恢复。
 - **推进项目**　在工作台选择「项目」，或右键浮球选择「新建项目…」。从个人开发、项目交付或自由安排模板开始，为各阶段设置预计日期、截止日期和等待对象。跟进到期后，可以从今日列表或浮球继续处理。
 - **收集与查找**　可拖入文件、粘贴截图，按标题、备注和来源搜索。标题和来源也支持拼音及首字母。手动记录、搜索和中文快记均可离线使用。
 - **桌面浮球**　支持贴边收起、自定义材质、眼睛和透明度。开启动画后，新建项目或开始任务会举旗，完成步骤会点头打勾，完成任务会微笑闪星，搁置任务会垂眼暂停。
@@ -65,6 +65,8 @@
 
 存储设置也支持自动备份和回收已删除内容占用的空间。主动使用在线 AI 整理时，所选文字或截图会发给配置的模型服务，生成的任务草稿可在保存前修改。
 
+在「设置 → 存储管理 → 同步文件夹」，可让 Windows 和 Mac 使用同一个 OneDrive 或其他网盘文件夹。两台设备都需支持文件夹同步。每次点击「立即同步」后，等待网盘上传或下载完成。两边离线都改过时，TodoX 会保留不同的版本并让你选择。同步涵盖任务、项目、附件和已保存筛选，本机设置各自保存。
+
 ## 从源码构建
 
 两个平台均需 Go 1.26 或更新版本。以下命令在仓库根目录运行。
@@ -85,7 +87,7 @@ scripts/build-macos.sh
 scripts/build-macos.sh --preview
 ```
 
-正式版输出到 `dist/`，预览版输出到 `dist/preview/`。Mac 默认构建本机架构；在 Apple 芯片 Mac 上，`GOARCH=amd64 scripts/build-macos.sh` 可生成 Intel 版并输出到 `dist/amd64/`。
+正式版输出到 `dist/`。本地测试用的独立预览版输出到 `dist/preview/`，可与正式版同时运行，任务和设置各自保存。Mac 默认构建本机架构。在 Apple 芯片 Mac 上，`GOARCH=amd64 scripts/build-macos.sh` 可生成 Intel 版并输出到 `dist/amd64/`。
 
 开发时可用 `TodoX.exe -data-dir <目录>` 或 `dist/TodoX.app/Contents/MacOS/TodoX -data-dir <目录>` 指定独立数据目录。Windows 正式版使用默认数据目录时，会注册用户级 `TODOX_HOME` 供 EditorX 发现；设置 `TODOX_REGISTER_COMMAND=0` 可以关闭注册。Mac 上可用 `open -b io.github.yuands9.todox` 唤起已安装的正式版。
 
@@ -93,9 +95,5 @@ scripts/build-macos.sh --preview
 
 [win]: https://github.com/Yuands9/todox/releases/latest/download/TodoX.exe
 [win-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-windows-x64.zip
-[win-preview]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview.exe
-[win-preview-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview-windows-x64.zip
 [mac-arm]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-arm64.zip
 [mac-intel]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-amd64.zip
-[mac-arm-preview]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview-macos-arm64.zip
-[mac-intel-preview]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview-macos-amd64.zip

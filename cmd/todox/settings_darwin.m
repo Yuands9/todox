@@ -70,6 +70,9 @@ static NSString *const settingsOrderPasteboard = @"org.todox.settings-order";
 @property NSDictionary *initialValues, *initialProfile;
 @property NSString *profileID, *activeProfileID;
 @property NSTextField *usage;
+@property NSTextField *syncPathLabel, *syncStatus;
+@property NSString *syncFolder;
+@property NSButton *syncNow;
 @property NSArray<NSDictionary *> *profiles;
 @property NSDictionary *editingProfile;
 @property NSPopUpButton *profileList, *preset, *protocol, *auth;
@@ -239,6 +242,16 @@ static NSArray *aiPresets(void) {
     [usage addArrangedSubview:TXStack(NO,@[TXButton(@"回收空间",self,@selector(compact:)),TXButton(@"打开数据目录",self,@selector(folder:))])];
     NSStackView *backup=[self section:@"备份与恢复" in:storage];
     [backup addArrangedSubview:TXStack(NO,@[TXButton(@"导出 ZIP…",self,@selector(backup:)),TXButton(@"恢复 ZIP…",self,@selector(restore:))])];
+    NSStackView *sync=[self section:@"同步文件夹" in:storage];
+    [sync addArrangedSubview:TXLabel(@"在两台设备选择同一个 OneDrive 或网盘文件夹，再点击立即同步。")];
+    self.syncFolder=TXCall(@"syncFolder",@{}) ?: @"";
+    self.syncPathLabel=TXLabel(self.syncFolder.length ? self.syncFolder : @"未选择同步文件夹");
+    self.syncPathLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;
+    TXWide(sync,self.syncPathLabel);
+    self.syncNow=TXButton(@"立即同步",self,@selector(syncNow:)); self.syncNow.enabled=self.syncFolder.length>0;
+    [sync addArrangedSubview:TXStack(NO,@[TXButton(@"选择文件夹…",self,@selector(selectSyncFolder:)),self.syncNow,TXButton(@"关闭同步",self,@selector(disableSync:))])];
+    self.syncStatus=TXLabel(@""); self.syncStatus.maximumNumberOfLines=3;
+    TXWide(sync,self.syncStatus);
     NSStackView *automatic=[self section:@"自动备份" in:storage];
     [self choices:@[@"",@"daily",@"weekly"] names:@[@"关闭",@"每天",@"每周"] key:@"auto_backup" label:@"备份频率" in:automatic value:s[@"auto_backup"]];
     [self field:@"backup_keep" label:@"保留自动备份数" hint:@"1–100" in:automatic value:s[@"backup_keep"]];
@@ -584,6 +597,45 @@ static NSArray *aiPresets(void) {
     });
 }
 - (void)compact:(id)sender { [self storageAction:@"compactStorage" args:@{}]; }
+- (void)selectSyncFolder:(id)sender {
+    if (self.busy) return;
+    NSOpenPanel *panel=NSOpenPanel.openPanel; panel.canChooseDirectories=YES; panel.canChooseFiles=NO;
+    if ([panel runModal]!=NSModalResponseOK) return;
+    self.syncFolder=panel.URL.path; self.syncPathLabel.stringValue=self.syncFolder; self.syncNow.enabled=YES;
+    self.syncStatus.stringValue=@"";
+}
+- (void)syncNow:(id)sender { if (self.syncFolder.length) [self runSyncForFolder:self.syncFolder choice:@""]; }
+- (void)disableSync:(id)sender { [self runSyncForFolder:@"" choice:@""]; }
+- (void)runSyncForFolder:(NSString *)folder choice:(NSString *)choice {
+    if (self.busy || !TXCloseTaskEditor()) return;
+    self.busy=YES; self.restoring=YES; self.syncNow.enabled=NO; self.syncStatus.stringValue=@"正在同步任务…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        NSDictionary *result=TXCall(@"sync",@{@"path":folder,@"text":choice});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.busy=NO; self.restoring=NO;
+            if (!self.window.visible) return;
+            if (result && !folder.length) { self.syncFolder=@""; self.syncPathLabel.stringValue=@"未选择同步文件夹"; }
+            self.syncNow.enabled=self.syncFolder.length>0;
+            self.syncStatus.stringValue=result ? (folder.length ? TXString(result[@"Message"]) : @"已关闭同步") : @"同步失败";
+            [self refreshUsage];
+            NSArray *heads=TXItems(result[@"Heads"]);
+            if (!heads.count) return;
+            NSPopUpButton *revisions=TXPopup(@[],nil,NULL);
+            for (NSDictionary *revision in heads) {
+                NSString *identifier=revision[@"ID"];
+                if (identifier.length<6) continue;
+                TXItem(revisions,[NSString stringWithFormat:@"%@ · %@",revision[@"Time"],[identifier substringToIndex:6]],identifier);
+            }
+            NSAlert *alert=[NSAlert new]; alert.messageText=@"已保留不同的同步版本";
+            alert.informativeText=@"接收所选版本前会自动备份本机数据。使用本机版本时，其他版本仍保存在同步文件夹。";
+            alert.accessoryView=revisions;
+            [alert addButtonWithTitle:@"稍后"]; [alert addButtonWithTitle:@"接收所选版本"]; [alert addButtonWithTitle:@"以本机为准"];
+            NSModalResponse response=[alert runModal];
+            if (response==NSAlertSecondButtonReturn && revisions.selectedItem.representedObject) [self runSyncForFolder:folder choice:revisions.selectedItem.representedObject];
+            if (response==NSAlertThirdButtonReturn) [self runSyncForFolder:folder choice:@"local"];
+        });
+    });
+}
 - (void)folder:(id)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:TXCall(@"dataDir",@{})]]; }
 - (void)checkUpdate:(id)sender { TXCheckUpdate(YES); }
 - (void)releases:(id)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/Yuands9/todox/releases"]]; }

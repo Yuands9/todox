@@ -13,6 +13,28 @@ import (
 	"todox/internal/todo"
 )
 
+func TestWorkbenchCanSelectTasksForBatchOperations(t *testing.T) {
+	m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部", tasks: []todo.Task{{ID: 1, Title: "整理会议纪要"}, {ID: 2, Title: "回邮件"}}}
+	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 1040, Height: 660}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.ClickLabel("button:批量操作"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("选择 整理会议纪要"); err != nil {
+		t.Fatal(err)
+	}
+	if selected := m.batchSelection[1]; selected == nil || !*selected {
+		t.Fatal("the checked task did not retain its selection")
+	}
+	if selected := m.batchSelection[2]; selected == nil || *selected {
+		t.Fatal("a different task was selected")
+	}
+}
+
 func TestTaskPrimaryButtonsAlign(t *testing.T) {
 	for _, width := range []int{1480, 970, 660, 410} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

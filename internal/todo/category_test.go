@@ -90,7 +90,7 @@ func TestTaskCategoriesMigrateVersionFourWithoutChangingExistingTasks(t *testing
 		store.Close()
 		t.Fatal(err)
 	}
-	_, err = store.db.Exec(removeCategoriesForLegacyFixture + `PRAGMA user_version=4;`)
+	_, err = store.db.Exec(removePlanningForLegacyFixture + removeCategoriesForLegacyFixture + `PRAGMA user_version=4;`)
 	closeErr := store.Close()
 	if err != nil || closeErr != nil {
 		t.Fatalf("creating v4 fixture: %v, %v", err, closeErr)
@@ -176,7 +176,7 @@ func TestCategorySidebarMigratesVersionFive(t *testing.T) {
 		store.Close()
 		t.Fatalf("initial categories: %+v, %v", initial, err)
 	}
-	_, err = store.db.Exec(`ALTER TABLE task_categories DROP COLUMN hidden;
+	_, err = store.db.Exec(removePlanningForLegacyFixture + `ALTER TABLE task_categories DROP COLUMN hidden;
 		ALTER TABLE task_categories DROP COLUMN position;
 		PRAGMA user_version=5;`)
 	ctx, archive := context.Background(), filepath.Join(t.TempDir(), "legacy-categories.zip")

@@ -258,23 +258,25 @@ func patchSettings(patch json.RawMessage, stages []todo.Stage) error {
 }
 
 type request struct {
-	feedback                                                                *desktop.BallReaction // Optional metadata for the native bridge after a successful write.
-	JobID                                                                   int64
-	ID, StageID, ProjectID, PhaseID, BeforeID, AttachmentID, At, Occurrence int64
-	State                                                                   todo.State
-	Position                                                                int
-	Done, Archived, Urgent                                                  bool
-	Hidden                                                                  bool
-	X, Y                                                                    float64
-	Query, Date, Reason, Notes, Path, SourcePath, Text, Key, Headers        string
-	Profile                                                                 *todo.AIProfile
-	Paths, PhaseNames                                                       []string
-	Task                                                                    todo.Task
-	Category                                                                todo.Category
-	Phase                                                                   todo.ProjectPhase
-	Project                                                                 todo.Project
-	Settings                                                                json.RawMessage
-	Stages                                                                  []todo.Stage
+	feedback                                                                   *desktop.BallReaction // Optional metadata for the native bridge after a successful write.
+	JobID                                                                      int64
+	ID, StageID, ProjectID, PhaseID, BeforeID, AttachmentID, At, Occurrence    int64
+	State                                                                      todo.State
+	Position                                                                   int
+	Done, Archived, Urgent, Planned, ShiftReminders                            bool
+	Hidden                                                                     bool
+	X, Y                                                                       float64
+	Query, Date, FromDate, Reason, Notes, Path, SourcePath, Text, Key, Headers string
+	Profile                                                                    *todo.AIProfile
+	Paths, PhaseNames                                                          []string
+	IDs                                                                        []int64
+	View                                                                       todo.TaskFilter
+	Task                                                                       todo.Task
+	Category                                                                   todo.Category
+	Phase                                                                      todo.ProjectPhase
+	Project                                                                    todo.Project
+	Settings                                                                   json.RawMessage
+	Stages                                                                     []todo.Stage
 }
 
 //export TXRequest
@@ -317,10 +319,10 @@ func (r request) execute(op string) (any, error) {
 	// The pre-restore snapshot and the replacement transaction must describe a
 	// single point in the app's history, even if a reminder fires during restore.
 	switch op {
-	case "restore":
+	case "restore", "sync":
 		dataChanges.Lock()
 		defer dataChanges.Unlock()
-	case "saveTask", "saveStages", "saveCategory", "deleteCategory", "moveCategory", "setCategoryHidden", "state", "urgent", "archive", "delete", "schedule", "step", "nextStep", "reminder", "notified", "saveProject", "savePhase", "completePhase", "reopenPhase", "noteProject", "saveSettings", "saveBallPosition", "compactStorage", "backup":
+	case "saveTask", "saveStages", "saveCategory", "deleteCategory", "moveCategory", "setCategoryHidden", "state", "urgent", "archive", "delete", "restoreTask", "purgeTask", "planToday", "skipOccurrence", "schedule", "taskBatch", "saveTaskFilter", "removeTaskFilter", "setCalendarFile", "step", "nextStep", "reminder", "notified", "saveProject", "savePhase", "completePhase", "reopenPhase", "noteProject", "saveSettings", "saveBallPosition", "compactStorage", "backup":
 		if !dataChanges.TryRLock() {
 			return nil, errors.New("备份恢复中，请在恢复完成后重试")
 		}
@@ -332,6 +334,10 @@ func (r request) execute(op string) (any, error) {
 		return filepath.Join(macDraftDirectory(db.Dir), "editor"), nil
 	case "dataDir":
 		return db.Dir, nil
+	case "syncFolder":
+		return db.SyncFolder()
+	case "sync":
+		return db.Sync(macContext, r.Path, r.Text)
 	case "version":
 		return todoVersion, nil
 	case "update":
@@ -348,6 +354,7 @@ func (r request) execute(op string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		tasks = slices.DeleteFunc(tasks, func(task todo.Task) bool { return !r.View.Matches(task, now) })
 		query := strings.ToLower(strings.TrimSpace(r.Query))
 		if query != "" {
 			phoneticQuery := strings.Join(strings.Fields(query), "")
@@ -365,6 +372,12 @@ func (r request) execute(op string) (any, error) {
 		return append([]todo.Task{}, tasks...), nil
 	case "task":
 		return db.Task(r.ID)
+	case "calendarFile":
+		return db.CalendarFile()
+	case "setCalendarFile":
+		return nil, db.SetCalendarFile(r.Path)
+	case "externalEvents":
+		return db.ExternalEvents(r.Date, now.Location())
 	case "saveTask":
 		var total int64
 		for _, a := range r.Task.Attachments {
@@ -409,8 +422,29 @@ func (r request) execute(op string) (any, error) {
 	case "archive":
 		return nil, db.Archive(r.ID, r.Archived)
 	case "delete":
-		return nil, db.Delete(r.ID)
+		return nil, db.TrashTask(r.ID, now)
+	case "trashedTasks":
+		return db.TrashedTasks()
+	case "restoreTask":
+		return nil, db.RestoreTask(r.ID)
+	case "purgeTask":
+		return nil, db.PurgeTask(r.ID)
+	case "planToday":
+		return nil, db.PlanToday(r.ID, r.Planned, now)
+	case "skipOccurrence":
+		return nil, db.SkipOccurrence(r.ID, now)
+	case "taskFilters":
+		return db.SavedTaskFilters()
+	case "saveTaskFilter":
+		return nil, db.SaveTaskFilter(r.View)
+	case "removeTaskFilter":
+		return nil, db.RemoveTaskFilter(r.Text)
+	case "taskBatch":
+		return nil, db.ApplyTaskBatch(r.IDs, r.Text, r.Date, r.Category.ID)
 	case "schedule":
+		if r.ShiftReminders {
+			return nil, db.Reschedule(r.ID, r.FromDate, r.FromDate, r.Date, now.Location())
+		}
 		return nil, db.Schedule(r.ID, r.Date)
 	case "step":
 		if r.feedback != nil && r.Done {

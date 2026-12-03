@@ -181,8 +181,16 @@ func (m *model) statusBar(c ui.C) {
 		ui.Row(c).Size(4, 4).Radius(2).Background(m.theme.Ring)
 		ui.Text(c, value).Grow(1).MinWidth(0).FontSize(12).Ellipsis().EllipsisTooltip(true).Color(color)
 		if m.undoSchedule != nil && m.problem == "" && m.draft == nil && m.settingsDraft == nil && !m.restoring {
+			if m.undoSchedule.CanShift && !m.undoSchedule.Shifted && ui.Button(c.Part("shift-reminders"), "提醒一起顺延").Ghost().Small().Height(25).Clicked() {
+				c.After(m.shiftScheduleReminders)
+			}
 			if ui.Button(c, "撤销排期").Ghost().Small().Height(25).Clicked() {
 				m.undoScheduling()
+			}
+		}
+		if m.lastTrashedTask != 0 && m.problem == "" && m.settingsDraft == nil && !m.restoring {
+			if ui.Button(c.Part("undo-delete"), "撤销删除").Ghost().Small().Height(25).Clicked() {
+				c.After(func() { m.restoreTrashTask(m.lastTrashedTask) })
 			}
 		}
 		if m.problem != "" || m.status != "" {
@@ -240,7 +248,20 @@ func (m *model) taskList(c ui.C, compact bool) {
 				m.listFilters(c.Key("filters"), now)
 			}
 			ui.Column(c.Part("results")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Gap(8).Children(func() {
+				if filter == "回收站" {
+					m.trashList(c.Part("trash-list"))
+					return
+				}
 				m.workbenchTaskFilters(c.Part("task-filters"), view, filter, len(tasks))
+				if view == "列表" {
+					m.listManagementActions(c.Part("list-actions"))
+				}
+				if view == "列表" && m.advancedTaskFilterOpen {
+					m.advancedFilterPanel(c.Part("advanced-filters"))
+				}
+				if view == "列表" && m.batchSelection != nil {
+					m.batchTaskPanel(c.Part("batch"), tasks)
+				}
 				content := c.Key(view).Key(filter).KeyInt(int(m.categoryFilter))
 				if view == "列表" || view == "记录" {
 					m.workspaceTaskRows(content, tasks, filter, view, now, false)
@@ -315,6 +336,9 @@ func (m *model) workbenchTabs(c ui.C) {
 			if tab.Clicked() && !selected {
 				c.After(func() {
 					m.tab = view.label
+					if view.label != "列表" && m.filter == "回收站" {
+						m.filter = "全部"
+					}
 					if view.label != "项目" {
 						m.projectPage.history = nil
 					}
@@ -335,6 +359,9 @@ func (m *model) visibleTasks(filter string, now time.Time) []todo.Task {
 	for _, task := range m.tasks {
 		if !matchesFilter(task, filter, now) || (m.source != "" && m.source != "全部来源" && m.source != task.Source) ||
 			(m.categoryFilter != 0 && task.CategoryID != m.categoryFilter) {
+			continue
+		}
+		if m.tab == "列表" && !m.advancedTaskFilter.Matches(task, now) {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(task.Title+"\n"+task.Notes+"\n"+task.Source), query) && !strings.Contains(m.phonetic[task.ID], phoneticQuery) {
@@ -403,6 +430,8 @@ func (m *model) boardColumn(c ui.C, title string, tasks []todo.Task, accept func
 type scheduleChange struct {
 	ID            int64
 	Before, After string
+	CanShift      bool
+	Shifted       bool
 }
 
 var calendarWeekdays = []string{"一", "二", "三", "四", "五", "六", "日"}
@@ -435,13 +464,28 @@ func (m *model) calendar(c ui.C, tasks []todo.Task) {
 
 func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 	month := monthStart(m.calendarMonth)
+	first, weeks := calendarFirstDay(month), 6
+	title := month.Format("2006 年 01 月")
+	previous, next, toggle := "上月", "下月", "周视图"
+	if m.calendarWeek {
+		first, weeks = calendarFirstDay(m.calendarDay), 1
+		title = first.Format("2006-01-02") + " 至 " + first.AddDate(0, 0, 6).Format("01-02")
+		previous, next, toggle = "上周", "下周", "月视图"
+	}
 	ui.Row(c.Part("month-header")).FillWidth().Height(36).Gap(8).Items(ui.Center).Children(func() {
-		if ui.Button(c.Part("previous"), "上月").Icon(backIcon).IconOnly().Outline().Size(36, 36).Tooltip("上月").Clicked() {
-			m.calendarMonth = month.AddDate(0, -1, 0)
+		if ui.Button(c.Part("previous"), previous).Icon(backIcon).IconOnly().Outline().Size(36, 36).Tooltip(previous).Clicked() {
+			m.moveCalendar(-1)
 		}
-		ui.Text(c, month.Format("2006 年 01 月")).Grow(1).MinWidth(0).TextCenter().Bold().FontSize(17)
-		if ui.Button(c.Part("next"), "下月").Icon(nextIcon).IconOnly().Outline().Size(36, 36).Tooltip("下月").Clicked() {
-			m.calendarMonth = month.AddDate(0, 1, 0)
+		ui.Text(c, title).Grow(1).MinWidth(0).TextCenter().Bold().FontSize(17)
+		if ui.Button(c.Part("next"), next).Icon(nextIcon).IconOnly().Outline().Size(36, 36).Tooltip(next).Clicked() {
+			m.moveCalendar(1)
+		}
+		if ui.Button(c.Part("period"), toggle).Outline().Small().Clicked() {
+			if !m.calendarWeek && monthStart(m.calendarDay) != month {
+				m.calendarDay = month
+			}
+			m.calendarMonth = monthStart(m.calendarDay)
+			m.calendarWeek = !m.calendarWeek
 		}
 	})
 	counts := make(map[string]int)
@@ -457,8 +501,7 @@ func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 				ui.Text(c.Key(label), label).Basis(0).Grow(1).MinWidth(0).TextCenter().Muted().FontSize(13)
 			}
 		})
-		first := calendarFirstDay(month)
-		for week := range 6 {
+		for week := range weeks {
 			ui.Row(c.KeyInt(week)).FillWidth().Gap(cellGap).Children(func() {
 				for day := range 7 {
 					date := first.AddDate(0, 0, week*7+day)
@@ -478,7 +521,7 @@ func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 					case key == today:
 						cell.Border(1, m.theme.Ring)
 						color = m.theme.Ring
-					case date.Month() != month.Month():
+					case !m.calendarWeek && date.Month() != month.Month():
 						color = m.theme.MutedForeground
 					}
 					count, tooltip := counts[key], key
@@ -510,6 +553,15 @@ func (m *model) monthCalendar(c ui.C, tasks []todo.Task) {
 	})
 }
 
+func (m *model) moveCalendar(direction int) {
+	if m.calendarWeek {
+		m.calendarDay = m.calendarDay.AddDate(0, 0, direction*7)
+		m.calendarMonth = monthStart(m.calendarDay)
+		return
+	}
+	m.calendarMonth = monthStart(m.calendarMonth).AddDate(0, direction, 0)
+}
+
 func (m *model) calendarTasks(c ui.C, tasks []todo.Task) {
 	ui.Column(c).FillWidth().Gap(8).Pad(12).Radius(12).
 		Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
@@ -531,6 +583,7 @@ func (m *model) calendarTasks(c ui.C, tasks []todo.Task) {
 				m.taskCard(c.Key("scheduled").KeyInt(int(task.ID)), task, workbenchCards, true)
 			}
 		}
+		m.externalCalendar(c.Part("external"), day)
 	})
 }
 
@@ -601,10 +654,13 @@ func (m *model) setDue(id int64, key string) bool {
 			if key == "" {
 				message = "已清除交付日期"
 			}
+			if task.ReminderAt > 0 && !task.Notified {
+				message += " · 原提醒已保留，下一次 " + time.Unix(task.ReminderAt, 0).Local().Format(todo.TimestampLayout)
+			}
 			if !m.report(m.store.Schedule(id, key), message) {
 				return false
 			}
-			m.undoSchedule = &scheduleChange{ID: id, Before: task.Due, After: key}
+			m.undoSchedule = &scheduleChange{ID: id, Before: task.Due, After: key, CanShift: task.ReminderAt != 0 && task.Due != "" && key != ""}
 			m.syncDraftDue(id, key)
 			m.refreshTask(id)
 			return true
@@ -613,14 +669,37 @@ func (m *model) setDue(id int64, key string) bool {
 	return false
 }
 
+func (m *model) shiftScheduleReminders() {
+	change := m.undoSchedule
+	if change == nil || !change.CanShift || change.Shifted {
+		return
+	}
+	if !m.report(m.store.Reschedule(change.ID, change.After, change.Before, change.After, time.Local), "已顺延提醒") {
+		return
+	}
+	change.Shifted = true
+	m.refreshTask(change.ID)
+	m.reschedule()
+	if task, err := m.store.TaskSummary(change.ID); err == nil && task.ReminderAt > 0 && !task.Notified {
+		m.report(nil, "下一次提醒 "+time.Unix(task.ReminderAt, 0).Local().Format(todo.TimestampLayout))
+	}
+}
+
 func (m *model) undoScheduling() {
 	change := m.undoSchedule
 	m.undoSchedule = nil
 	for _, task := range m.tasks {
 		if task.ID == change.ID && task.Due == change.After {
-			if m.report(m.store.Schedule(change.ID, change.Before), "已撤销这次排期") {
+			var err error
+			if change.Shifted {
+				err = m.store.Reschedule(change.ID, change.After, change.After, change.Before, time.Local)
+			} else {
+				err = m.store.Schedule(change.ID, change.Before)
+			}
+			if m.report(err, "已撤销这次排期") {
 				m.syncDraftDue(change.ID, change.Before)
 				m.refreshTask(change.ID)
+				m.reschedule()
 			}
 			return
 		}

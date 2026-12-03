@@ -53,8 +53,25 @@ func (m *model) taskSchedule(c ui.C, form *taskForm) {
 			}
 		})
 		ui.Text(c.Part("repeat-label"), "任务重复").FontSize(12).Muted()
-		ui.Select(c.Part("repeat"), &form.task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, repeatLabel).
+		ui.Select(c.Part("repeat"), &form.task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly, todo.Weekdays, todo.SelectedWeekdays, todo.Monthly, todo.EveryNDays}, repeatLabel).
 			FillWidth().MaxWidth(430).Height(35).Label("任务重复")
+		if form.task.Repeat == todo.SelectedWeekdays {
+			ui.Grid(c.Part("weekdays"), 65).FillWidth().Gap(4).Children(func() {
+				for index, day := range calendarWeekdays {
+					bit := 1 << index
+					button := ui.Button(c.Key(day), "周"+day).Outline().Height(32)
+					if form.task.RepeatDays&bit != 0 {
+						button.Secondary()
+					}
+					if button.Clicked() {
+						form.task.RepeatDays ^= bit
+					}
+				}
+			})
+		}
+		if form.task.Repeat == todo.EveryNDays {
+			ui.TextField(c.Part("repeat-interval"), &form.repeatInterval, "每隔多少天", "天数（1–365）").MaxWidth(180)
+		}
 	})
 	m.formSection(c.Part("reminder-section"), "提醒时间", func() {
 		if form.remindAt == "" {

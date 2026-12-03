@@ -8,15 +8,26 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/vivaui/viva/app/proxy"
 )
 
 const maxUpdateBytes = 128 << 20
 
+var todoUpdateTransport = func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = func(request *http.Request) (*url.URL, error) {
+		return proxy.SystemProxyContext(request.Context(), request.URL)
+	}
+	return transport
+}()
+
 func updateHTTP(timeout time.Duration, hosts ...string) *http.Client {
-	return &http.Client{Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: todoUpdateTransport, Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 6 || req.URL.Scheme != "https" || req.URL.User != nil {
 			return errors.New("更新链接跳转无效")
 		}

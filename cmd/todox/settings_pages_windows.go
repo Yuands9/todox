@@ -119,6 +119,7 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 			})
 		}
 	})
+	m.syncSettings(c.Part("sync-folder"))
 	m.settingsCard(c.Part("auto-backup")).Children(func() {
 		ui.Row(c.Part("auto-backup-heading")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Text(c, "自动备份").FontSize(14).Bold().Grow(1).MinWidth(0).Ellipsis()

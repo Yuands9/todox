@@ -27,6 +27,10 @@ const (
 	NoRepeat Repeat = iota
 	Daily
 	Weekly
+	Weekdays
+	SelectedWeekdays
+	Monthly
+	EveryNDays
 )
 
 type Task struct {
@@ -39,10 +43,15 @@ type Task struct {
 	StageID         int64
 	CategoryID      int64 // Zero for an uncategorized task.
 	Repeat          Repeat
+	RepeatDays      int // Days counted from Monday. Bit 0 is Monday.
+	RepeatInterval  int // Number of days for EveryNDays.
+	repeatMonthDay  int // Keep the original day when a short month clamps the date.
 	SeriesID        int64
 	Occurrence      string
 	CreatedAt       int64 // Unix seconds.
 	StartedOn       string
+	PlannedOn       string // Day the user chose to work on the task.
+	DeletedAt       int64
 	CompletedAt     int64   // Unix seconds.
 	ReminderAt      int64   // Unix seconds, zero disables the reminder.
 	Reminders       []int64 // Unix seconds for the full schedule in task details.
@@ -172,13 +181,13 @@ func DefaultSettings() Settings {
 
 func (task Task) IsToday(now time.Time) bool {
 	today := now.Format(DateLayout)
-	if task.Archived || task.State == Done || task.State == Paused {
+	if task.DeletedAt != 0 || task.Archived || task.State == Done || task.State == Paused {
 		return false
 	}
 	if task.ProjectFollowUp {
 		return task.ReminderAt > 0 && task.ReminderAt <= now.Unix()
 	}
-	return (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
+	return task.PlannedOn == today || (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
 }
 
 func (task *Task) validate(now time.Time) error {
@@ -198,8 +207,18 @@ func (task *Task) validate(now time.Time) error {
 			return errors.New("交付日期格式应为 YYYY-MM-DD")
 		}
 	}
-	if task.Repeat < NoRepeat || task.Repeat > Weekly {
+	if task.Repeat < NoRepeat || task.Repeat > EveryNDays {
 		return errors.New("无效的重复规则")
+	}
+	if task.Repeat != SelectedWeekdays {
+		task.RepeatDays = 0
+	} else if task.RepeatDays < 1 || task.RepeatDays > 127 {
+		return errors.New("请选择至少一个重复星期")
+	}
+	if task.Repeat != EveryNDays {
+		task.RepeatInterval = 0
+	} else if task.RepeatInterval < 1 || task.RepeatInterval > 365 {
+		return errors.New("重复间隔应在 1 到 365 天之间")
 	}
 	var total int64
 	for _, attachment := range task.Attachments {

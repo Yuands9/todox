@@ -59,12 +59,23 @@ type model struct {
 	listSidebarCollapsed                    bool
 	categories                              []todo.Category
 	categoryFilter                          int64
+	savedTaskFilters                        []todo.TaskFilter
+	advancedTaskFilter                      todo.TaskFilter
+	advancedTaskFilterOpen                  bool
+	batchSelection                          map[int64]*bool
+	batchDue                                string
+	batchCategory                           int64
 	panelFiltersOpen                        bool
 	panelSearchOpen                         bool
 	quick                                   *taskDialog
 	stages                                  []todo.Stage
 	search, source, filter, tab             string
 	calendarMonth, calendarDay              time.Time
+	calendarWeek                            bool
+	calendarFile                            string
+	calendarEventDay                        string
+	calendarEvents                          []todo.ExternalEvent
+	calendarEventError                      string
 	calendarDrag                            ui.DragState
 	dragTaskIDs                             map[gfx.ID]int64
 	calendarTargets                         map[gfx.ID]time.Time
@@ -73,6 +84,12 @@ type model struct {
 	stopAttachmentTrim                      func()
 	schedulingTaskID                        int64
 	undoSchedule                            *scheduleChange
+	lastTrashedTask                         int64
+	purgeTaskID                             int64
+	trash                                   []todo.Task
+	syncFolder                              string
+	syncResult                              todo.SyncResult
+	syncChoice, syncConfirm                 string
 	confirmDelete                           bool
 	confirmDiscard, quitPending             bool
 	status, problem                         string
@@ -543,6 +560,13 @@ func (m *model) reload() {
 	}
 	m.tasks, m.stages = tasks, stages
 	m.categories = categories
+	m.savedTaskFilters, _ = m.store.SavedTaskFilters()
+	m.calendarFile, _ = m.store.CalendarFile()
+	m.syncFolder, _ = m.store.SyncFolder()
+	m.calendarEventDay = ""
+	if m.filter == "回收站" {
+		m.reloadTrash()
+	}
 	if m.category(m.categoryFilter).ID == 0 {
 		m.categoryFilter = 0
 	}

@@ -104,6 +104,20 @@ func TestWorkbenchCalendarAlignsWeekdaysAndKeepsScheduling(t *testing.T) {
 			if m.calendarMonth.Month() != time.January || !session.HasText("2027 年 01 月") {
 				t.Fatal("next-month control did not switch the visible calendar")
 			}
+			if err := session.ClickLabel("button:周视图"); err != nil {
+				t.Fatal(err)
+			}
+			if !m.calendarWeek || !session.HasText("2026-12-28 至 01-03") {
+				t.Fatal("week view did not retain the current month position")
+			}
+			bounds("button:2027-01-01")
+			if _, err := session.Locate("button:2027-01-04"); err == nil {
+				t.Fatal("day from the next week is visible")
+			}
+			if err := session.ClickLabel("button:下周"); err != nil {
+				t.Fatal(err)
+			}
+			bounds("button:2027-01-04")
 		})
 	}
 }

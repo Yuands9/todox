@@ -607,7 +607,7 @@ NSDictionary *TXResetShortcuts(void) {
 - (void)deleteTask:(NSMenuItem *)sender {
     NSNumber *ident = sender.representedObject;
     NSAlert *ask = [NSAlert new];
-    ask.messageText = @"删除此任务？"; ask.informativeText = @"任务、步骤和附件将永久删除。";
+    ask.messageText = @"删除此任务？"; ask.informativeText = @"可以在工作台的回收站恢复任务、步骤和附件。";
     [ask addButtonWithTitle:@"取消"]; [ask addButtonWithTitle:@"删除"];
     if ([ask runModal] == NSAlertSecondButtonReturn) TXCall(@"delete",@{@"id":ident});
 }

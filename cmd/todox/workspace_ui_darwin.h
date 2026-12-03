@@ -132,7 +132,7 @@ static inline BOOL TXMatchesStatusFilter(NSDictionary *task, NSInteger category,
     if (category != 0) return category == 1 || category == state + 2;
     if (state == 2 || state == 3) return NO;
     if ([task[@"ProjectFollowUp"] boolValue]) return [task[@"ReminderAt"] doubleValue] > 0 && [task[@"ReminderAt"] doubleValue] <= NSDate.date.timeIntervalSince1970;
-    return (TXString(task[@"Due"]).length && [task[@"Due"] compare:today] != NSOrderedDescending) ||
+    return [task[@"PlannedOn"] isEqual:today] || (TXString(task[@"Due"]).length && [task[@"Due"] compare:today] != NSOrderedDescending) ||
         (state == 1 && [task[@"StartedOn"] isEqual:today]);
 }
 

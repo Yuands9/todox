@@ -145,6 +145,10 @@ func (store *Store) Backup(ctx context.Context, destination string) error {
 	if err := store.Snapshot(ctx, snapshot); err != nil {
 		return err
 	}
+	return store.writeBackup(ctx, snapshot, destination)
+}
+
+func (store *Store) writeBackup(ctx context.Context, snapshot, destination string) error {
 	size, err := os.Stat(snapshot)
 	if err != nil {
 		return err
@@ -333,6 +337,10 @@ func inspectSnapshot(ctx context.Context, path string) (BackupInfo, error) {
 }
 
 func (store *Store) ApplyRestore(ctx context.Context, backup *Restore) error {
+	return store.applyRestore(ctx, backup, false)
+}
+
+func (store *Store) applyRestore(ctx context.Context, backup *Restore, syncTasks bool) error {
 	if backup == nil {
 		return errors.New("没有待恢复的备份")
 	}
@@ -366,15 +374,23 @@ func (store *Store) ApplyRestore(ctx context.Context, backup *Restore) error {
 		fields = taskFieldsV2
 	case 3, 4:
 		fields = taskFieldsV3
+	case 5, 6:
+		fields = taskFieldsV6
 	}
 	replace := `
 DELETE FROM tasks;
 DELETE FROM task_categories;
 DELETE FROM projects;
 DELETE FROM task_stages;
-DELETE FROM settings;
 INSERT INTO task_stages(id,name,position) SELECT id,name,position FROM incoming.task_stages;
 `
+	if syncTasks {
+		replace += `DELETE FROM settings WHERE key='task_filters';
+INSERT INTO settings(key,value) SELECT key,value FROM incoming.settings WHERE key='task_filters';`
+	} else {
+		replace += `DELETE FROM settings;
+INSERT INTO settings(key,value) SELECT key,value FROM incoming.settings;`
+	}
 	switch {
 	case backup.Info.Format >= 6:
 		replace += `INSERT INTO task_categories(id,name,color,position,hidden) SELECT id,name,color,position,hidden FROM incoming.task_categories;`
@@ -394,7 +410,6 @@ INSERT INTO project_events(` + projectEventFields + `) SELECT ` + projectEventFi
 INSERT INTO tasks(` + fields + `) SELECT ` + fields + ` FROM incoming.tasks;
 INSERT INTO task_steps(task_id,position,title,done) SELECT task_id,position,title,done FROM incoming.task_steps;
 INSERT INTO attachments(id,task_id,name,data) SELECT id,task_id,name,data FROM incoming.attachments;
-INSERT INTO settings(key,value) SELECT key,value FROM incoming.settings;
 `
 	if backup.Info.Format >= 4 {
 		replace += `INSERT INTO task_reminders(task_id,due,notified) SELECT task_id,due,notified FROM incoming.task_reminders;`

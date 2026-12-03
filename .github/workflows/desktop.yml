@@ -42,13 +42,9 @@ jobs:
           path: |
             dist/TodoX.exe
             dist/TodoX-windows-x64.zip
-            dist/preview/TodoX-Preview.exe
-            dist/preview/TodoX-Preview-windows-x64.zip
       - if: startsWith(github.ref, 'refs/heads/release/') && runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:
           name: TodoX-${{ matrix.os }}
           if-no-files-found: error
-          path: |
-            dist/TodoX-macos-*.zip
-            dist/preview/TodoX-Preview-macos-*.zip
+          path: dist/TodoX-macos-*.zip

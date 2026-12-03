@@ -11,17 +11,16 @@
 
 ## Download and install
 
-| Platform | Stable | Standalone preview |
-| --- | --- | --- |
-| Windows x64 | [EXE][win] · [ZIP][win-zip] | [EXE][win-preview] · [ZIP][win-preview-zip] |
-| Mac with Apple silicon (M series) | [Download ZIP][mac-arm] | [Download ZIP][mac-arm-preview] |
-| Mac with an Intel processor | [Download ZIP][mac-intel] | [Download ZIP][mac-intel-preview] |
+| Platform | Stable |
+| --- | --- |
+| Windows x64 | [EXE][win] · [ZIP][win-zip] |
+| Mac with Apple silicon (M series) | [Download ZIP][mac-arm] |
+| Mac with an Intel processor | [Download ZIP][mac-intel] |
 
 The links above follow the latest GitHub release. The CNB mirror uses the same filenames. The app interface is in Simplified Chinese. This guide includes the Chinese menu labels where they help you find a setting. [CNB mirror](https://cnb.cool/yuands9/todox/-/releases) · [GitHub release history](https://github.com/Yuands9/todox/releases)
 
 - **Windows.** Double-click `TodoX.exe` to run it. If you downloaded the ZIP, extract it first. To check for updates, open 设置 → 更新 (Settings → Updates).
 - **Mac.** Check your chip under Apple menu → About This Mac. Extract the matching ZIP, drag `TodoX.app` into Applications, then open it. The release uses an ad-hoc signature and has not been notarized by Apple. If macOS reports that it cannot verify the developer, confirm that you downloaded the app from this project's release page before choosing Open Anyway in System Settings → Privacy & Security. The updater in 设置 → 更新 (Settings → Updates) checks the download size, SHA-256 digest, bundle identifier and code signature.
-- **Preview.** The preview can run alongside the stable app. Each keeps its own tasks and settings. The floating ball and global shortcuts start disabled in the preview. You can turn them on in Settings.
 
 ## Capture your first task
 
@@ -39,7 +38,8 @@ Change or reset global shortcuts in 设置 → 快捷键 (Settings → Shortcuts
 
 ![The task workspace in dark mode, with groups for urgent, overdue and due-today tasks](docs/images/workbench.png)
 
-- **Plan your day.** The list, board, calendar and completion history show the same tasks. Status badges identify unstarted tasks (gray), active tasks (blue), completed tasks (green) and paused tasks (amber). Mark a task urgent, break it into steps, set a due date, snooze a reminder, repeat it daily or weekly, or archive it.
+- **Plan your day.** The list, board, calendar and completion history show the same tasks. Add a task to Today while keeping its delivery date. Set multiple reminders and repeat tasks daily, weekly, on weekdays, on selected days, monthly or every few days. Switch between week and month views or display read-only events from an `.ics` file.
+- **Organize your lists.** Combine status, category, project and date filters and save them in the sidebar. Select multiple tasks to change their category or delivery date, or archive them. Restore individual deleted tasks from the trash.
 - **Track a project.** Open 项目 (Projects) in the workspace, or right-click the ball and choose 新建项目… (New Project). Start from a personal development, delivery or custom template. Give each phase its own planned dates and deadline, record who you're waiting on, and see follow-ups in the Today list and the ball's task preview.
 - **Collect and search.** Drag in files, paste screenshots, or search task titles, notes and sources. Titles and sources also support pinyin and initial-letter searches. Manual entry, search and Chinese quick entry work offline.
 - **Use the floating ball.** Let it tuck against the screen edge and choose its material, eyes and opacity. With animation enabled, it raises a flag when a project or task starts, nods with a check mark for a completed step, smiles with a sparkle for a completed task, and lowers its eyes with a pause symbol when a task is put on hold.
@@ -65,6 +65,8 @@ Use a backup ZIP exported from TodoX to move tasks, projects, steps, attachments
 
 The storage page also lets you schedule backups and reclaim space from deleted items. When you ask an online AI model to organize a task, TodoX sends the selected text or image to the provider you configured. You can edit the resulting draft before saving it.
 
+In 设置 → 存储管理 → 同步文件夹 (Settings → Storage → Sync folder), choose the same OneDrive or other cloud folder on Windows and Mac. Both devices need a version that supports folder sync. After clicking Sync now, wait for the cloud provider to finish uploading or downloading. If both devices were edited offline, TodoX preserves the versions and asks which one to use. Tasks, projects, attachments and saved filters sync. Device settings stay local.
+
 ## Build from source
 
 Both platforms require Go 1.26 or later. Run these commands from the repository root.
@@ -85,7 +87,7 @@ scripts/build-macos.sh
 scripts/build-macos.sh --preview
 ```
 
-Stable builds go to `dist/` and previews to `dist/preview/`. The Mac build defaults to the host architecture. On an Apple silicon Mac, run `GOARCH=amd64 scripts/build-macos.sh` to build the Intel version in `dist/amd64/`.
+Stable builds go to `dist/`. The local testing build goes to `dist/preview/` and can run alongside the stable app with separate tasks and settings. The Mac build defaults to the host architecture. On an Apple silicon Mac, run `GOARCH=amd64 scripts/build-macos.sh` to build the Intel version in `dist/amd64/`.
 
 For development, pass `-data-dir <directory>` to `TodoX.exe` or `dist/TodoX.app/Contents/MacOS/TodoX` to use a separate database. On Windows, the stable executable registers the per-user `TODOX_HOME` when run with the default data directory so EditorX can find it. Set `TODOX_REGISTER_COMMAND=0` to disable registration. On Mac, use `open -b io.github.yuands9.todox` to open the installed stable app.
 
@@ -93,9 +95,5 @@ For development, pass `-data-dir <directory>` to `TodoX.exe` or `dist/TodoX.app/
 
 [win]: https://github.com/Yuands9/todox/releases/latest/download/TodoX.exe
 [win-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-windows-x64.zip
-[win-preview]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview.exe
-[win-preview-zip]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview-windows-x64.zip
 [mac-arm]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-arm64.zip
 [mac-intel]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-macos-amd64.zip
-[mac-arm-preview]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview-macos-arm64.zip
-[mac-intel-preview]: https://github.com/Yuands9/todox/releases/latest/download/TodoX-Preview-macos-amd64.zip
