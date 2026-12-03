@@ -76,7 +76,7 @@ jobs:
       - if: startsWith(github.ref, 'refs/heads/release/') && runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
-          name: TodoX-${{ matrix.os }}
+          name: TodoX-${{ matrix.os }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
             dist/TodoX*.exe
@@ -84,14 +84,26 @@ jobs:
       - if: startsWith(github.ref, 'refs/heads/release/') && runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:
-          name: TodoX-${{ matrix.os }}
+          name: TodoX-${{ matrix.os }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: dist/TodoX-macos-*.zip
       - name: Download the exact packages for verification
         if: startsWith(github.ref, 'refs/heads/release/')
+        id: download-packages
+        continue-on-error: true
         uses: actions/download-artifact@v7
         with:
-          name: TodoX-${{ matrix.os }}
+          name: TodoX-${{ matrix.os }}-${{ github.run_attempt }}
+          path: downloaded-packages
+      - name: Wait for package indexing
+        if: steps.download-packages.outcome == 'failure'
+        shell: bash
+        run: sleep 5
+      - name: Retry downloading the packages for verification
+        if: steps.download-packages.outcome == 'failure'
+        uses: actions/download-artifact@v7
+        with:
+          name: TodoX-${{ matrix.os }}-${{ github.run_attempt }}
           path: downloaded-packages
       - name: Start the native Windows package
         if: runner.os == 'Windows'
