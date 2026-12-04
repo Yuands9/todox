@@ -18,6 +18,23 @@ import (
 
 const maxUpdateBytes = 128 << 20
 
+func verifyStagedTodoUpdate(path string, asset todoReleaseAsset) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	digest := sha256.New()
+	size, err := io.Copy(digest, io.LimitReader(file, asset.Size+1))
+	if err != nil {
+		return err
+	}
+	if size != asset.Size || "sha256:"+hex.EncodeToString(digest.Sum(nil)) != strings.ToLower(asset.Digest) {
+		return errors.New("已下载的文件发生变化，请重新下载")
+	}
+	return validateDesktopUpdate(path)
+}
+
 var todoUpdateTransport = func() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = func(request *http.Request) (*url.URL, error) {

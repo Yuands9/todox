@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"debug/pe"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -29,19 +26,6 @@ func todoWindowsUpdateAsset(arch string) (string, uint16) {
 
 func (release todoRelease) executable() (todoReleaseAsset, bool) {
 	return release.updateAsset(updateExecutable)
-}
-
-type todoUpdateDownload struct {
-	tag, path string
-	asset     todoReleaseAsset
-	cancel    context.CancelFunc
-	received  atomic.Int64
-	usingCNB  atomic.Bool
-}
-
-func (download *todoUpdateDownload) Write(p []byte) (int, error) {
-	download.received.Add(int64(len(p)))
-	return len(p), nil
 }
 
 func receiveTodoUpdate(ctx context.Context, client *http.Client, target string, asset todoReleaseAsset, path string, progress io.Writer) error {
@@ -65,21 +49,25 @@ func validateWindowsUpdate(path string) error {
 	return nil
 }
 
-func verifyStagedTodoUpdate(path string, asset todoReleaseAsset) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	digest := sha256.New()
-	size, err := io.Copy(digest, io.LimitReader(file, asset.Size+1))
-	if err != nil {
-		return err
-	}
-	if size != asset.Size || "sha256:"+hex.EncodeToString(digest.Sum(nil)) != strings.ToLower(asset.Digest) {
-		return errors.New("已下载的文件发生变化，请重新下载")
-	}
+func validateDesktopUpdate(path string) error {
 	return validateWindowsUpdate(path)
+}
+
+func newDesktopUpdateFile() (*os.File, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return os.CreateTemp(filepath.Dir(executable), ".todox-update-*")
+}
+
+func prepareDesktopUpdate(_, _, path string) (*installedTodoUpdate, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	update, err := replaceTodoExecutable(executable, path)
+	return &update, err
 }
 
 type installedTodoUpdate struct {

@@ -27,7 +27,8 @@ type macInstallation struct {
 }
 
 var installMu sync.Mutex
-var pendingMacInstall *macInstallation
+
+type installedTodoUpdate = macInstallation
 
 func extractMacUpdate(archive, stage, product string) error {
 	z, err := zip.OpenReader(archive)
@@ -264,38 +265,40 @@ func containsMacData(dir, dataDir string) bool {
 	}
 }
 
-func prepareMacInstall(tag string) error {
+func newDesktopUpdateFile() (*os.File, error) {
+	return os.CreateTemp("", "todox-update-*.zip")
+}
+
+func validateDesktopUpdate(path string) error {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return fmt.Errorf("更新文件不是有效的 macOS ZIP：%w", err)
+	}
+	return archive.Close()
+}
+
+func prepareDesktopUpdate(dataDir, tag, archive string) (*installedTodoUpdate, error) {
 	installMu.Lock()
 	defer installMu.Unlock()
-	if pendingMacInstall != nil {
-		return errors.New("更新已就绪，请重启 TodoX")
-	}
-	release, asset, err := findMacRelease(macContext, tag)
-	if err != nil {
-		return err
-	}
-	if tag == "" || release.Tag != tag {
-		return errors.New("该版本的 Mac 更新包已不可用")
-	}
 	product, _ := macProduct()
 	app, err := runningMacApp()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	originalApp, err := os.Stat(app)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := verifyMacApp(app, todoVersion); err != nil {
-		return err
+		return nil, err
 	}
 	stage := macStagePath(app)
-	if containsMacData(app, db.Dir) || containsMacData(stage, db.Dir) {
-		return errors.New("请先将任务数据迁移到应用包和更新暂存目录之外")
+	if containsMacData(app, dataDir) || containsMacData(stage, dataDir) {
+		return nil, errors.New("请先将任务数据迁移到应用包和更新暂存目录之外")
 	}
 	lock, err := lockMacStage(app, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	owned := false
 	defer func() {
@@ -304,41 +307,30 @@ func prepareMacInstall(tag string) error {
 			lock.Close()
 		}
 	}()
-	archive := filepath.Join(stage, "update.zip")
-	if err = os.WriteFile(archive, nil, 0600); err != nil {
-		return err
-	}
-	if err = downloadTodoRelease(macContext, release, asset, archive, io.Discard, false, nil); err != nil {
-		return err
-	}
 	if err = extractMacUpdate(archive, stage, product); err != nil {
-		return err
-	}
-	if err = os.Remove(archive); err != nil {
-		return err
+		return nil, err
 	}
 	incoming := filepath.Join(stage, product+".app")
 	if err = verifyMacApp(incoming, strings.TrimPrefix(tag, "v")); err != nil {
-		return err
+		return nil, err
 	}
 	original, err := macTeam(app)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	team, err := macTeam(incoming)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if original != "not set" && team != original {
-		return errors.New("更新包签名团队与当前应用不匹配")
+		return nil, errors.New("更新包签名团队与当前应用不匹配")
 	}
-	pendingMacInstall = &macInstallation{stage: stage, app: app, dataDir: db.Dir, tag: tag, original: originalApp, lock: lock}
 	owned = true
-	return nil
+	return &macInstallation{stage: stage, app: app, dataDir: dataDir, tag: tag, original: originalApp, lock: lock}, nil
 }
 
 // A successful launch requires the replacement process to open the database
-// and finish starting AppKit. Its inherited pipe closes on any premature exit.
+// and open a Viva window. Its inherited pipe closes on any premature exit.
 var launchPipe *os.File
 
 func initMacUpdateHandshake() {
@@ -354,7 +346,7 @@ func initMacUpdateHandshake() {
 	launchPipe = os.NewFile(3, "update ready")
 }
 
-func confirmMacUpdateStartup() {
+func confirmMacUpdateStartup(dataDir string) {
 	if launchPipe != nil {
 		_, _ = launchPipe.Write([]byte("1"))
 		launchPipe.Close()
@@ -362,7 +354,7 @@ func confirmMacUpdateStartup() {
 		return
 	}
 	// A forced quit during download or extraction can leave a partial stage.
-	if app, err := runningMacApp(); err == nil && !containsMacData(macStagePath(app), db.Dir) {
+	if app, err := runningMacApp(); err == nil && !containsMacData(macStagePath(app), dataDir) {
 		if lock, err := lockMacStage(app, false); err == nil {
 			removeMacStage(lock.Name(), app)
 			lock.Close()
@@ -405,11 +397,15 @@ func restartMacApp(app, dataDir string) error {
 	return errors.New("应用未成功启动")
 }
 
-func finishMacInstall() error {
-	i := pendingMacInstall
-	if i == nil {
-		return nil
+func finishDesktopUpdate(update *installedTodoUpdate, _ string, result error) error {
+	if result != nil {
+		defer update.lock.Close()
+		return errors.Join(result, removeMacStage(update.stage, update.app))
 	}
+	return finishMacInstall(update)
+}
+
+func finishMacInstall(i *macInstallation) error {
 	defer i.lock.Close()
 	cleanup := true
 	defer func() {

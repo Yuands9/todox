@@ -1,9 +1,12 @@
 package main
 
 import (
-	"context"
 	"runtime"
 )
+
+var buildChannel string
+
+func isPreviewBuild() bool { return buildChannel == "preview" }
 
 func macProduct() (string, string) {
 	if buildChannel == "preview" {
@@ -22,23 +25,6 @@ func macAsset(release todoRelease) (todoReleaseAsset, bool) {
 	return todoReleaseAsset{}, false
 }
 
-func findMacRelease(ctx context.Context, tag string) (todoRelease, todoReleaseAsset, error) {
-	releases, err := checkTodoReleases(ctx, tag)
-	for _, release := range releases {
-		if tag != "" && tag != release.Tag {
-			continue
-		}
-		if asset, ok := macAsset(release); ok {
-			return release, asset, nil
-		}
-	}
-	return todoRelease{}, todoReleaseAsset{}, err
-}
-
-func macRelease() (any, error) {
-	release, _, err := findMacRelease(macContext, "")
-	if err != nil || release.Tag == "" {
-		return map[string]string{}, err
-	}
-	return map[string]string{"tag": release.Tag, "notes": release.Notes, "url": release.pageURL()}, nil
+func (release todoRelease) executable() (todoReleaseAsset, bool) {
+	return macAsset(release)
 }

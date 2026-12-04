@@ -114,9 +114,7 @@ func TestMacUpdateRestartAndRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pendingMacInstall = &macInstallation{stage: stage, app: current, dataDir: dir, tag: "v9.8.7", original: original, lock: lock}
-		err = finishMacInstall()
-		pendingMacInstall = nil
+		err = finishMacInstall(&macInstallation{stage: stage, app: current, dataDir: dir, tag: "v9.8.7", original: original, lock: lock})
 		if (err == nil) != ack {
 			t.Fatalf("ack=%v, got %v", ack, err)
 		}
