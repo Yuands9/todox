@@ -20,7 +20,7 @@ const (
 	updateInterval     = 6 * time.Hour
 )
 
-var todoVersion = "0.2.27"
+var todoVersion = "0.2.28"
 var todoBuild = "本地开发构建"
 
 type todoRelease struct {
