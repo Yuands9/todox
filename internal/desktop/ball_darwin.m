@@ -41,7 +41,7 @@ static void sendAction(int action) {
     int _reaction;
 }
 
-- (BOOL)animations {
+- (BOOL)ballMotionEnabled {
     return !_disableAnimation && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
@@ -108,7 +108,7 @@ static void sendAction(int action) {
     if (_visible && _over && !_pressed && !_trackingPreview) sendAction(PreviewBall);
 }
 - (void)mouseMoved:(NSEvent *)event {
-    if (self.animations) self.needsDisplay = YES;
+    if (self.ballMotionEnabled) self.needsDisplay = YES;
 }
 - (void)mouseExited:(NSEvent *)event {
     _over = NO;
@@ -153,18 +153,18 @@ static void sendAction(int action) {
 }
 - (void)resetBlink {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(blink) object:nil];
-    if (!_visible || !self.animations) _reactionDuration = 0;
+    if (!_visible || !self.ballMotionEnabled) _reactionDuration = 0;
     else [self performSelector:@selector(blink) withObject:nil afterDelay:5.2];
     self.needsDisplay = YES;
 }
 - (void)blink {
-    if (!_visible || !self.animations) return;
+    if (!_visible || !self.ballMotionEnabled) return;
     _blink = NSProcessInfo.processInfo.systemUptime;
     self.needsDisplay = YES;
     [self performSelector:@selector(blink) withObject:nil afterDelay:5.2];
 }
 - (void)playReaction:(int)reaction {
-    if (!_visible || !self.animations) return;
+    if (!_visible || !self.ballMotionEnabled) return;
     _reaction = reaction;
     _reactionStart = NSProcessInfo.processInfo.systemUptime;
     _reactionDuration = txBallReactionDuration(reaction);
@@ -176,7 +176,7 @@ static void sendAction(int action) {
     int size = MIN(256, MAX(1, (int)ceil(NSWidth([self convertRectToBacking:self.bounds]))));
     NSMutableData *pixels = [NSMutableData dataWithLength:(NSUInteger)size * size * 4];
     double t = NSProcessInfo.processInfo.systemUptime;
-    BOOL animations = self.animations;
+    BOOL animations = self.ballMotionEnabled;
     double blink = animations && t - _blink < .20 ? sin(M_PI * (t - _blink) / .20) : 0;
     BOOL reacting = animations && _reactionDuration > 0 && t - _reactionStart < _reactionDuration;
     NSPoint p = [self convertPoint:panel.mouseLocationOutsideOfEventStream fromView:nil];
