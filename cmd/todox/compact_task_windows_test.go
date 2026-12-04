@@ -5,9 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
+
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -251,15 +249,4 @@ func TestPastedImageResumesAfterAIConfiguration(t *testing.T) {
 	if err != nil || !bytes.Equal(attachment.Data, picture) {
 		t.Fatalf("saved attachment bytes changed: %v", err)
 	}
-}
-
-func testTaskPicture(t *testing.T) []byte {
-	t.Helper()
-	var buffer bytes.Buffer
-	source := image.NewNRGBA(image.Rect(0, 0, 640, 280))
-	source.SetNRGBA(0, 0, color.NRGBA{R: 200, G: 30, B: 70, A: 255})
-	if err := png.Encode(&buffer, source); err != nil {
-		t.Fatal(err)
-	}
-	return buffer.Bytes()
 }

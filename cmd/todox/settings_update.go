@@ -306,7 +306,7 @@ func (m *model) downloadUpdate(check *todoUpdateCheck, release todoRelease, asse
 	if check != m.updateCheck || check.download != nil || check.staged != nil {
 		return
 	}
-	file, err := newDesktopUpdateFile()
+	file, err := newDesktopUpdateFile(m.store.SnapshotTempDir)
 	if !m.report(err, "") {
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/vivaui/viva/app"
 	"golang.org/x/sys/windows"
 	"todox/internal/desktop"
 	"todox/internal/todo"
@@ -18,8 +19,16 @@ const desktopName = "Windows"
 
 var credentialService = todoAppName() + " AI"
 
-func (m *model) aiCredentialAccount(profile todo.AIProfile, suffix string) string {
-	return credentialAccount(profile) + suffix
+func (m *model) loadAISecret(profile todo.AIProfile, suffix string) ([]byte, error) {
+	return app.LoadSecret(credentialService, credentialAccount(profile)+suffix)
+}
+
+func (m *model) saveAISecret(profile todo.AIProfile, suffix, value string) error {
+	return app.StoreSecret(credentialService, credentialAccount(profile)+suffix, []byte(value))
+}
+
+func (m *model) deleteAISecret(profile todo.AIProfile, suffix string) error {
+	return app.DeleteSecret(credentialService, credentialAccount(profile)+suffix)
 }
 
 type desktopInstance struct {

@@ -24,4 +24,4 @@ void txRoundDesktopWindow(const char *title, int radius);
 TXPoint txDesktopPointer(void);
 
 char *TXRecognize(void *bytes, unsigned long length);
-char *txSelectedText(char **error);
+char *txSelectedText(char **source, char **error);

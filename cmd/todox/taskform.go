@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -803,7 +804,7 @@ func (m *model) captureSelection() {
 	}
 	m.captureBusy = true
 	m.workers.Go(func() {
-		value, err := desktop.SelectedText(m.ctx)
+		value, source, err := desktop.SelectedText(m.ctx)
 		m.application.Post(func() {
 			m.captureBusy = false
 			if m.restoring {
@@ -813,10 +814,17 @@ func (m *model) captureSelection() {
 			m.newTask()
 			m.switchWindow(true, nil)
 			if err != nil || value == "" {
+				if runtime.GOOS == "darwin" && err != nil {
+					m.fail(err)
+					return
+				}
 				m.report(nil, "当前应用未提供选中文字，可先复制再粘贴")
 				return
 			}
 			pasteText(m.draft, value)
+			if source != "" {
+				m.draft.task.Source = source
+			}
 			m.draft.aiOpen = true
 			m.report(nil, "已将选中文字加入草稿")
 		})

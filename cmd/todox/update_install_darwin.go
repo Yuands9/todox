@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -25,8 +24,6 @@ type macInstallation struct {
 	original                 os.FileInfo
 	lock                     *os.File
 }
-
-var installMu sync.Mutex
 
 type installedTodoUpdate = macInstallation
 
@@ -265,8 +262,8 @@ func containsMacData(dir, dataDir string) bool {
 	}
 }
 
-func newDesktopUpdateFile() (*os.File, error) {
-	return os.CreateTemp("", "todox-update-*.zip")
+func newDesktopUpdateFile(workDir string) (*os.File, error) {
+	return os.CreateTemp(workDir, "todox-update-*.zip")
 }
 
 func validateDesktopUpdate(path string) error {
@@ -278,8 +275,6 @@ func validateDesktopUpdate(path string) error {
 }
 
 func prepareDesktopUpdate(dataDir, tag, archive string) (*installedTodoUpdate, error) {
-	installMu.Lock()
-	defer installMu.Unlock()
 	product, _ := macProduct()
 	app, err := runningMacApp()
 	if err != nil {

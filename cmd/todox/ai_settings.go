@@ -373,7 +373,7 @@ func (m *model) aiKeyField(c ui.C, form *settingsForm, busy bool) {
 	if form.aiRemove == "key" {
 		m.taskConfirmation(c.Part("clear-confirm"), "清除此接口的 API 密钥？", "确认清除", func() {
 			c.After(func() {
-				if m.report(app.DeleteSecret(credentialService, m.aiCredentialAccount(form.aiOriginal, "")), "已清除 API 密钥") {
+				if m.report(m.deleteAISecret(form.aiOriginal, ""), "已清除 API 密钥") {
 					form.secret = ui.Field{Secure: true}
 					form.aiHasSavedKey = false
 					form.aiRemove = ""
@@ -462,7 +462,7 @@ func (m *model) aiAdvancedSettings(c ui.C, form *settingsForm, compact, busy boo
 		if form.aiRemove == "headers" {
 			m.taskConfirmation(c.Part("clear-confirm"), "清除此接口保存的自定义请求头？", "确认清除", func() {
 				c.After(func() {
-					if m.report(app.DeleteSecret(credentialService, m.aiCredentialAccount(form.aiOriginal, "-headers")), "已清除自定义请求头") {
+					if m.report(m.deleteAISecret(form.aiOriginal, "-headers"), "已清除自定义请求头") {
 						form.aiHeaders.SetText("")
 						form.aiRemove = ""
 					}
@@ -490,7 +490,7 @@ func (m *model) editAIProfile(form *settingsForm, profile todo.AIProfile) {
 	form.secret = ui.Field{Secure: true}
 	form.aiHasSavedKey = false
 	if profile.ID != "" && !organize.IsCLI(profile.Provider) {
-		key, _ := app.LoadSecret(credentialService, m.aiCredentialAccount(profile, ""))
+		key, _ := m.loadAISecret(profile, "")
 		form.aiHasSavedKey = len(key) != 0
 		clear(key)
 	}
@@ -569,7 +569,7 @@ func (m *model) saveAISettings(form *settingsForm) {
 	if !organize.IsCLI(profile.Provider) {
 		for _, secret := range []struct{ suffix, text string }{{"", form.enteredAIKey()}, {"-headers", form.aiHeaders.Text()}} {
 			if value := strings.TrimSpace(secret.text); value != "" &&
-				!m.report(app.StoreSecret(credentialService, m.aiCredentialAccount(profile, secret.suffix), []byte(value)), "") {
+				!m.report(m.saveAISecret(profile, secret.suffix, value), "") {
 				return
 			}
 		}
@@ -601,8 +601,7 @@ func (m *model) removeAIProfile(form *settingsForm) {
 	if m.saveAIProfiles(profiles, active, "已删除配置") {
 		m.leaveAIProfile(form)
 		if !organize.IsCLI(profile.Provider) {
-			m.report(errors.Join(app.DeleteSecret(credentialService, m.aiCredentialAccount(profile, "")),
-				app.DeleteSecret(credentialService, m.aiCredentialAccount(profile, "-headers"))), "")
+			m.report(errors.Join(m.deleteAISecret(profile, ""), m.deleteAISecret(profile, "-headers")), "")
 		}
 	}
 }
@@ -611,7 +610,7 @@ func (m *model) readProfileSecret(profile todo.AIProfile, suffix string) (string
 	if profile.ID == "" {
 		return "", nil
 	}
-	secret, err := app.LoadSecret(credentialService, m.aiCredentialAccount(profile, suffix))
+	secret, err := m.loadAISecret(profile, suffix)
 	defer clear(secret)
 	if errors.Is(err, app.ErrSecretNotFound) {
 		return "", nil

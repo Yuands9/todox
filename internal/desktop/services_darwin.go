@@ -12,18 +12,19 @@ import (
 	"unsafe"
 )
 
-func SelectedText(ctx context.Context) (string, error) {
+func SelectedText(ctx context.Context) (text, source string, err error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", "", err
 	}
-	var message *C.char
-	result := C.txSelectedText(&message)
+	var application, message *C.char
+	result := C.txSelectedText(&application, &message)
 	defer C.free(unsafe.Pointer(result))
+	defer C.free(unsafe.Pointer(application))
 	defer C.free(unsafe.Pointer(message))
 	if message != nil {
-		return "", errors.New(C.GoString(message))
+		return "", "", errors.New(C.GoString(message))
 	}
-	return C.GoString(result), ctx.Err()
+	return C.GoString(result), C.GoString(application), ctx.Err()
 }
 
 func OCR(ctx context.Context, picture []byte) (string, error) {

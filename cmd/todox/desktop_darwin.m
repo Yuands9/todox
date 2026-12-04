@@ -1,5 +1,6 @@
 #import "desktop_darwin.h"
 #import <Cocoa/Cocoa.h>
+#import <Security/Security.h>
 #import <ServiceManagement/ServiceManagement.h>
 
 char *TXReplacementDirectory(const char *parent, char **message) {
@@ -94,5 +95,52 @@ char *TXCredentialAccount(const char *dir, const char *profile, const char *endp
         NSData *data = [NSJSONSerialization dataWithJSONObject:identity options:0 error:NULL];
         NSString *account = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         return strdup(account.UTF8String);
+    }
+}
+
+static NSMutableDictionary *aiSecretQuery(const char *account) {
+    return [@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService:@"TodoX AI", (__bridge id)kSecAttrAccount:[NSString stringWithUTF8String:account]} mutableCopy];
+}
+
+int TXLoadAISecret(const char *account, char **secret, unsigned long *length) {
+    @autoreleasepool {
+        NSMutableDictionary *query = aiSecretQuery(account);
+        query[(__bridge id)kSecReturnData] = @YES;
+        CFTypeRef result = NULL;
+        OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+        if (status) return status;
+        NSData *value = CFBridgingRelease(result);
+        *length = value.length;
+        *secret = malloc(MAX(1, value.length));
+        if (!*secret) return errSecAllocate;
+        [value getBytes:*secret length:value.length];
+        return errSecSuccess;
+    }
+}
+
+int TXWriteAISecret(const char *account, const char *secret, unsigned long length) {
+    @autoreleasepool {
+        NSMutableDictionary *query = aiSecretQuery(account);
+        if (!secret) {
+            OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+            return status == errSecItemNotFound ? errSecSuccess : status;
+        }
+        NSData *data = [NSData dataWithBytes:secret length:length];
+        NSDictionary *attributes = @{(__bridge id)kSecValueData:data};
+        OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)attributes);
+        if (status == errSecItemNotFound) {
+            [query addEntriesFromDictionary:attributes];
+            query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+            status = SecItemAdd((__bridge CFDictionaryRef)query, NULL);
+        }
+        return status;
+    }
+}
+
+char *TXKeychainError(int status) {
+    @autoreleasepool {
+        NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, NULL));
+        return strdup((message ?: @"钥匙串操作失败").UTF8String);
     }
 }

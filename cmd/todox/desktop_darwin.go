@@ -2,7 +2,7 @@ package main
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework ServiceManagement
+#cgo LDFLAGS: -framework Cocoa -framework ServiceManagement -framework Security
 #include <stdlib.h>
 #include "desktop_darwin.h"
 */
@@ -26,22 +26,6 @@ import (
 )
 
 const desktopName = "macOS"
-const credentialService = "TodoX AI"
-
-func (m *model) aiCredentialAccount(profile todo.AIProfile, suffix string) string {
-	kind := "key"
-	if suffix == "-headers" {
-		kind = "headers"
-	}
-	dir, id, endpoint, purpose := C.CString(m.store.Dir), C.CString(profile.ID), C.CString(profile.Endpoint), C.CString(kind)
-	defer C.free(unsafe.Pointer(dir))
-	defer C.free(unsafe.Pointer(id))
-	defer C.free(unsafe.Pointer(endpoint))
-	defer C.free(unsafe.Pointer(purpose))
-	account := C.TXCredentialAccount(dir, id, endpoint, purpose)
-	defer C.free(unsafe.Pointer(account))
-	return C.GoString(account)
-}
 
 type desktopInstance struct {
 	dir, workDir string

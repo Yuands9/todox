@@ -65,8 +65,9 @@ try {
 } finally { $stream.Dispose() }
 `
 
-func SelectedText(ctx context.Context) (string, error) {
-	return desktopService(ctx, 3500*time.Millisecond, selectionScript, "")
+func SelectedText(ctx context.Context) (text, source string, err error) {
+	text, err = desktopService(ctx, 3500*time.Millisecond, selectionScript, "")
+	return text, "", err
 }
 
 func OCR(ctx context.Context, picture []byte) (string, error) {

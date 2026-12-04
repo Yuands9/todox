@@ -4,6 +4,13 @@ package main
 
 import "todox/internal/todo"
 
+// Set by the platform build scripts for binaries that run alongside the release.
+var todoPreview string
+
+func isPreviewBuild() bool {
+	return todoPreview == "1"
+}
+
 func todoAppName() string {
 	if isPreviewBuild() {
 		return "TodoX 预览"

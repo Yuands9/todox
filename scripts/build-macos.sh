@@ -7,11 +7,13 @@ product=TodoX
 identifier=io.github.yuands9.todox
 dist="$PWD/dist"
 channel=stable
+preview=0
 if [[ "${1:-}" == "--preview" ]]; then
     product=TodoX-Preview
     identifier+=.preview
     dist+=/preview
     channel=preview
+    preview=1
     shift
 fi
 if [[ $# != 0 || "$(uname -s)" != Darwin ]]; then
@@ -36,7 +38,7 @@ case "$arch" in
     *) echo "Unsupported macOS architecture: $arch" >&2; exit 2 ;;
 esac
 export CC="clang -arch $clang_arch"
-go build -trimpath -ldflags "-s -w -X main.buildChannel=$channel -X main.todoBuild=$(date +%F)" \
+go build -trimpath -ldflags "-s -w -X main.todoPreview=$preview -X main.todoBuild=$(date +%F)" \
     -o "$contents/MacOS/$product" ./cmd/todox
 version=$(sed -n 's/^var todoVersion = "\([0-9.]*\)"$/\1/p' cmd/todox/releases.go)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]

@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vivaui/viva/gfx"
@@ -54,7 +55,7 @@ func (m *model) compactTaskFields(c ui.C, form *taskForm) {
 			ui.Text(clipboard, aiLabel).Color(color).FontSize(13)
 		})
 		ui.Row(clipboard.Part("shortcut")).Width(shortcutWidth).Shrink(0).Gap(4).Items(ui.Center).Children(func() {
-			for _, key := range []string{"Ctrl", "V"} {
+			for _, key := range strings.Split(workspaceShortcut('v'), "+") {
 				ui.Row(clipboard.Key(key)).Height(23).Grow(1).Center().Radius(5).Background(m.theme.Background).Children(func() {
 					ui.Text(clipboard, key).Muted().FontSize(11)
 				})

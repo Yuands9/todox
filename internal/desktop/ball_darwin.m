@@ -217,8 +217,12 @@ void txOpenBall(const char *title, int x, int y, int saved) {
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     face = [[TXBallView alloc] initWithFrame:panel.contentView.bounds];
     [panel.contentView addSubview:face];
-    if (saved) [face place:NSMakePoint(x, txScreenTop() - y - diameter) snap:NO];
-    else txResetBall();
+    if (saved) {
+        [face place:NSMakePoint(x, txScreenTop() - y - diameter) snap:NO];
+    } else {
+        NSRect work = screenAt(NSEvent.mouseLocation).visibleFrame;
+        [face place:NSMakePoint(NSMaxX(work) - 84, NSMidY(work)) snap:NO];
+    }
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:face selector:@selector(screenChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
     [center addObserver:face selector:@selector(clockChanged:) name:NSSystemClockDidChangeNotification object:nil];
@@ -236,6 +240,8 @@ void txShowBall(int visible) {
 void txResetBall(void) {
     NSRect work = screenAt(NSEvent.mouseLocation).visibleFrame;
     [face place:NSMakePoint(NSMaxX(work) - 84, NSMidY(work)) snap:NO];
+    TXRect bounds = txDesktopRect(panel.frame);
+    txDesktopBallMoved((TXPoint){bounds.left, bounds.top});
     [face refreshDock];
 }
 void txCloseBall(void) {

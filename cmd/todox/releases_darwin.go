@@ -4,12 +4,8 @@ import (
 	"runtime"
 )
 
-var buildChannel string
-
-func isPreviewBuild() bool { return buildChannel == "preview" }
-
 func macProduct() (string, string) {
-	if buildChannel == "preview" {
+	if isPreviewBuild() {
 		return "TodoX-Preview", "io.github.yuands9.todox.preview"
 	}
 	return "TodoX", "io.github.yuands9.todox"

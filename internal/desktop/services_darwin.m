@@ -31,7 +31,7 @@ char *TXRecognize(void *bytes, size_t length) {
     }
 }
 
-char *txSelectedText(char **error) {
+char *txSelectedText(char **source, char **error) {
     @autoreleasepool {
         if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES})) {
             *error = strdup("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 TodoX，然后返回原应用重试选区快捷键。");
@@ -48,7 +48,8 @@ char *txSelectedText(char **error) {
         if (focused) CFRelease(focused);
         if (value) CFRelease(value);
         CFRelease(system);
-        if (!result) *error = strdup("原应用没有提供选中文字。可以复制内容后，在新建任务中粘贴。");
+        if (result) *source = strdup((NSWorkspace.sharedWorkspace.frontmostApplication.localizedName ?: @"").UTF8String);
+        else *error = strdup("原应用没有提供选中文字。可以复制内容后，在新建任务中粘贴。");
         return result;
     }
 }

@@ -53,7 +53,7 @@ func validateDesktopUpdate(path string) error {
 	return validateWindowsUpdate(path)
 }
 
-func newDesktopUpdateFile() (*os.File, error) {
+func newDesktopUpdateFile(_ string) (*os.File, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
