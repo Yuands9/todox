@@ -53,6 +53,8 @@ func (m *model) releaseWorkspace(compact bool) {
 	} else {
 		m.cards[workbenchCards] = nil
 		m.taskLists[workbenchCards] = nil
+		m.boardTasks, m.boardLists = boardTaskView{}, nil
+		m.clearCalendarTaskView()
 		m.projectPage.tasks = nil
 		m.projectPage.history = nil
 	}
@@ -88,6 +90,9 @@ func (m *model) hideWorkspace(compact bool) {
 		m.application.PostAfter(2*time.Second, func() {
 			if m.panel == nil && m.workbench == nil {
 				m.phonetic = nil
+				m.filteredTasks = taskViewCache{}
+				m.sidebarCounts = sidebarTaskCounts{}
+				m.taskSources = nil
 				debug.FreeOSMemory()
 			}
 		})

@@ -42,6 +42,13 @@ func (m *model) listFilters(c ui.C, now time.Time) {
 	ui.Column(c).Width(width).MinHeight(0).Shrink(0).Pad(padding).Gap(6).Radius(12).
 		Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
 		m.listFilterCategories(c.Part("filters"), now, collapsed)
+		if m.sidebarFilterRow(c.Part("trash"), "回收站", fmt.Sprintf("回收站 %d 项", m.trashCount),
+			m.trashCount, trashIcon, 0, 34, collapsed, m.filter == "回收站") {
+			c.After(func() {
+				m.filter, m.tab = "回收站", "列表"
+				m.reloadTrash()
+			})
+		}
 		ui.Row(c.Part("controls")).FillWidth().Height(34).Shrink(0).Center().Children(func() {
 			if ui.Button(c.Part("toggle"), toggleLabel).Icon(toggleIcon).IconOnly().Ghost().Size(38, 34).Tooltip(toggleLabel).Clicked() {
 				c.After(func() {
@@ -55,66 +62,48 @@ func (m *model) listFilters(c ui.C, now time.Time) {
 
 func (m *model) listFilterCategories(c ui.C, now time.Time, collapsed bool) {
 	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Gap(4).Scrollbars().Children(func() {
-		for index, status := range []struct {
-			name string
-			icon gfx.Icon
-		}{
-			{"今日", calendarIcon}, {"全部", stepsIcon}, {"收件箱", storageIcon}, {"未开始", taskCircleIcon},
-			{"进行中", playIcon}, {"已完成", checkIcon}, {"已搁置", pauseTaskIcon}, {"归档", storageIcon},
-		} {
-			name := status.name
-			if !collapsed && index == 3 {
-				ui.Text(c.Part("status-heading"), "状态").PadLeft(9).FontSize(12).Muted()
-			}
-			var count int
-			for _, task := range m.tasks {
-				if (m.categoryFilter == 0 || m.categoryFilter == task.CategoryID) && matchesFilter(task, name, now) {
-					count++
+		counts := m.taskCounts(now)
+		drawStatuses := func(start, end int, height float32) {
+			for index := start; index < end; index++ {
+				status, count := sidebarStatuses[index], counts.status[index]
+				name := status.name
+				description := fmt.Sprintf("%s %d 项", name, count)
+				if m.sidebarFilterRow(c.Key(name), name, description, count, status.icon, 0, height, collapsed, m.filter == name) {
+					m.filter = name
+					if name == "收件箱" {
+						m.categoryFilter = 0
+						m.advancedTaskFilter = todo.TaskFilter{}
+					}
+					m.repaint()
 				}
 			}
-			description := fmt.Sprintf("%s %d 项", name, count)
-			if m.sidebarFilterRow(c.Key(name), name, description, count, status.icon, 0, 42, collapsed, m.filter == name) {
-				m.filter = name
-				if name == "收件箱" {
-					m.categoryFilter = 0
-					m.advancedTaskFilter = todo.TaskFilter{}
-				}
-				m.repaint()
-			}
 		}
-		if m.sidebarFilterRow(c.Part("trash"), "回收站", "回收站", len(m.trash), trashIcon, 0, 42, collapsed, m.filter == "回收站") {
-			c.After(func() {
-				m.filter, m.tab = "回收站", "列表"
-				m.reloadTrash()
-			})
-		}
+		drawStatuses(0, 3, 42)
 		ui.Row(c.Part("divider")).FillWidth().Height(1).MarginY(4).Background(m.theme.Border)
 		if !collapsed {
 			ui.Text(c.Part("category-heading"), "分类").PadLeft(9).FontSize(12).Muted()
 		}
-		counts := make(map[int64]int, len(m.categories))
-		var total int
-		for _, task := range m.tasks {
-			if matchesFilter(task, m.filter, now) {
-				counts[task.CategoryID]++
-				total++
-			}
+		if m.sidebarFilterRow(c.Part("all-categories"), "全部分类", fmt.Sprintf("分类 全部分类 %d 项", counts.total),
+			counts.total, categoryIcon, 0, 34, collapsed, m.categoryFilter == 0) {
+			m.categoryFilter = 0
+			m.repaint()
 		}
-		for _, category := range append([]todo.Category{{Name: "全部分类"}}, m.categories...) {
+		for _, category := range m.categories {
 			if category.Hidden {
 				continue
 			}
-			count := counts[category.ID]
-			if category.ID == 0 {
-				count = total
-			}
+			count := counts.categories[category.ID]
 			row := c.Part("category").KeyInt(int(category.ID))
 			description := fmt.Sprintf("分类 %s %d 项", category.Name, count)
-			if m.sidebarFilterRow(row, category.Name, description, count, categoryIcon, category.Color, 38, collapsed, m.categoryFilter == category.ID) {
+			if m.sidebarFilterRow(row, category.Name, description, count, categoryIcon, category.Color, 34, collapsed, m.categoryFilter == category.ID) {
 				m.categoryFilter = category.ID
 				m.repaint()
 			}
 		}
+		if !collapsed {
+			ui.Text(c.Part("status-heading"), "状态").PadLeft(9).FontSize(12).Muted()
+		}
+		drawStatuses(3, len(sidebarStatuses), 34)
 		if len(m.savedTaskFilters) > 0 && !collapsed {
 			ui.Text(c.Part("saved-heading"), "已保存筛选").PadLeft(9).FontSize(12).Muted()
 		}
@@ -246,18 +235,22 @@ func (m *model) compactTaskList(c ui.C, now time.Time) {
 }
 
 func (m *model) sourceSelector(c ui.C, width float32) ui.Box {
-	sources := []string{"全部来源"}
-	seen := map[string]bool{"全部来源": true, "": true}
-	for _, task := range m.tasks {
-		if !seen[task.Source] {
-			seen[task.Source] = true
-			sources = append(sources, task.Source)
+	stamp := taskStamp(m.tasks, m.taskRevision)
+	if m.taskSources == nil || m.taskSourceStamp != stamp {
+		m.taskSourceStamp = stamp
+		m.taskSources = []string{"全部来源"}
+		seen := map[string]bool{"全部来源": true, "": true}
+		for _, task := range m.tasks {
+			if !seen[task.Source] {
+				seen[task.Source] = true
+				m.taskSources = append(m.taskSources, task.Source)
+			}
 		}
 	}
-	if !slices.Contains(sources, m.source) {
-		m.source = sources[0]
+	if !slices.Contains(m.taskSources, m.source) {
+		m.source = m.taskSources[0]
 	}
-	return ui.Select(c, &m.source, sources, func(value string) string { return value }).Width(width).Label("来源")
+	return ui.Select(c, &m.source, m.taskSources, func(value string) string { return value }).Width(width).Label("来源")
 }
 
 func (m *model) compactFilters(c ui.C) {

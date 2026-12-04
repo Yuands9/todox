@@ -31,6 +31,7 @@ import (
 )
 
 const unsavedStepPosition = -1
+const savingTask = "正在保存任务…"
 
 type taskForm struct {
 	task, original                         todo.Task
@@ -47,6 +48,7 @@ type taskForm struct {
 	aiPending                              []taskAIInput
 	aiRunning                              *taskAIRequest
 	showSchedule                           bool
+	fileWork                               string
 	attachmentImages                       map[attachmentImageKey]attachmentPreview
 	imageViewer                            *attachmentImageViewer
 	textFields                             [3]gfx.ID
@@ -79,7 +81,7 @@ func (m *model) newTask() {
 }
 
 func (m *model) openTask(id int64) bool {
-	if m.restoring || m.draft != nil && m.draft.dirty() {
+	if m.restoring || m.draft != nil && (m.draft.dirty() || m.draft.fileWork != "") {
 		m.fail(errors.New("请先保存或关闭当前草稿"))
 		return false
 	}
@@ -109,6 +111,9 @@ func (m *model) openTask(id int64) bool {
 }
 
 func (m *model) closeDraft() {
+	if m.draft != nil && m.draft.fileWork != "" {
+		return
+	}
 	if m.draft != nil && m.draft.dirty() {
 		m.confirmDiscard = true
 	} else {
@@ -138,6 +143,9 @@ func (m *model) confirmQuit() {
 func (m *model) handleKey(window *app.Window, event gfx.KeyEvent) gfx.EventResult {
 	if event.Key != gfx.KeyEscape || m.restoring || window == nil {
 		return gfx.EventResult{}
+	}
+	if m.draft != nil && m.draft.fileWork == savingTask && m.settingsDraft == nil {
+		return gfx.EventResult{Handled: true}
 	}
 	switch {
 	case m.settingsDraft != nil && m.settingsDraft.shortcut.action != noShortcut:
@@ -183,7 +191,8 @@ func (m *model) taskView(c ui.C, compact bool) {
 	task := &form.task
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Pad(12).Gap(10).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Height(taskHeaderHeight).Items(ui.Center).Gap(8).Children(func() {
-			if ui.Button(c, "返回").Icon(backIcon).IconOnly().Ghost().Size(34, 34).Tooltip("返回待办").Clicked() {
+			if ui.Button(c, "返回").Icon(backIcon).IconOnly().Ghost().Size(34, 34).
+				Disabled(form.fileWork != "").Tooltip("返回待办").Clicked() {
 				m.closeDraft()
 			}
 			title := "新建任务"
@@ -198,10 +207,16 @@ func (m *model) taskView(c ui.C, compact bool) {
 				}
 			}
 			ui.Text(c, title).Grow(1).Bold().FontSize(18)
-			if taskPrimaryButton(c.Part("save"), "保存任务", checkIcon).Disabled(form.aiRunning != nil).Clicked() {
-				m.saveTask(form)
+			if taskPrimaryButton(c.Part("save"), "保存任务", checkIcon).Disabled(form.aiRunning != nil || form.fileWork != "").Clicked() {
+				c.After(func() { m.saveTask(form) })
 			}
 		})
+		if form.fileWork != "" {
+			ui.Text(c.Part("file-progress"), form.fileWork).Color(m.theme.Ring)
+		}
+		if form.fileWork == savingTask {
+			return
+		}
 		if !compact {
 			ui.Flow(c.Key("sections")).FillWidth().Gap(4).Children(func() {
 				for _, section := range []string{"内容", "排期", "步骤", "子任务", "附件", "状态"} {
@@ -305,6 +320,9 @@ func (m *model) taskView(c ui.C, compact bool) {
 }
 
 func (m *model) deleteTask(id int64) bool {
+	if m.draft != nil && m.draft.fileWork != "" {
+		return false
+	}
 	if !m.report(m.store.TrashTask(id, time.Now()), "") {
 		return false
 	}
@@ -321,6 +339,7 @@ func (m *model) deleteTask(id int64) bool {
 	m.lastTrashedTask = id
 	m.report(nil, "任务已移入回收站")
 	m.forgetTask(id)
+	m.refreshTrashCount()
 	m.reschedule()
 	return true
 }
@@ -390,6 +409,9 @@ func repeatLabel(repeat todo.Repeat) string {
 }
 
 func (m *model) saveTask(form *taskForm) {
+	if form.fileWork != "" {
+		return
+	}
 	now := time.Now()
 	task := form.task
 	if task.Repeat == todo.EveryNDays {
@@ -429,8 +451,31 @@ func (m *model) saveTask(form *taskForm) {
 		}
 		task.Reminders = append(task.Reminders, at.Unix())
 	}
+	if m.application != nil {
+		task.Steps, task.Attachments = slices.Clone(task.Steps), slices.Clone(task.Attachments)
+		form.fileWork = savingTask
+		m.repaint()
+		m.workers.Go(func() {
+			id, err := m.store.Save(task, now)
+			m.application.Post(func() { m.finishTaskSave(form, task, id, err) })
+		})
+		return
+	}
 	id, err := m.store.Save(task, now)
+	m.finishTaskSave(form, task, id, err)
+}
+
+func (m *model) finishTaskSave(form *taskForm, task todo.Task, id int64, err error) {
+	form.fileWork = ""
+	if m.draft != form {
+		if err == nil {
+			m.refreshTask(id)
+			m.reschedule()
+		}
+		return
+	}
 	if err != nil {
+		m.quitPending = false
 		m.fail(err)
 		return
 	}
@@ -570,9 +615,12 @@ func (m *model) subtasksView(c ui.C, form *taskForm) {
 }
 
 func (m *model) chooseAttachments(form *taskForm) {
+	if form.fileWork != "" {
+		return
+	}
 	paths, err := app.OpenFiles(app.OpenFileOptions{Title: "选择附件", AllowMultiple: true})
 	if err == nil {
-		m.addPaths(form, paths)
+		m.addPaths(form, paths, false)
 	} else if !errors.Is(err, app.ErrCanceled) {
 		m.fail(err)
 	}
@@ -587,18 +635,41 @@ func (m *model) readAttachment(id int64, attachment todo.Attachment) (todo.Attac
 }
 
 func (m *model) saveAttachment(form *taskForm, attachment todo.Attachment) {
-	item, ok := m.readAttachment(form.task.ID, attachment)
-	if !ok {
+	if form.fileWork != "" {
 		return
 	}
-	path, err := app.SaveFile(app.SaveFileOptions{Title: "另存附件", SuggestedName: filepath.Base(item.Name)})
+	path, err := app.SaveFile(app.SaveFileOptions{Title: "另存附件", SuggestedName: filepath.Base(attachment.Name)})
 	if errors.Is(err, app.ErrCanceled) {
 		return
 	}
-	if err == nil {
-		err = os.WriteFile(path, item.Data, 0600)
+	if !m.report(err, "") {
+		return
 	}
-	m.report(err, "附件已另存")
+	id := form.task.ID
+	export := func() error {
+		item := attachment
+		var err error
+		if attachment.ID != 0 {
+			item, err = m.store.Attachment(id, attachment.ID)
+		}
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, item.Data, 0600)
+	}
+	if m.application == nil {
+		m.report(export(), "附件已另存")
+		return
+	}
+	form.fileWork = "正在另存附件…"
+	m.repaint()
+	m.workers.Go(func() {
+		err := export()
+		m.application.Post(func() {
+			form.fileWork = ""
+			m.report(err, "附件已另存")
+		})
+	})
 }
 
 func thumbnail(data []byte) gfx.Bitmap {
@@ -638,27 +709,82 @@ func (m *model) addAttachment(form *taskForm, name string, data []byte) bool {
 	return true
 }
 
-func (m *model) addPaths(form *taskForm, paths []string) {
+func (m *model) addPaths(form *taskForm, paths []string, organizePictures bool) {
+	if form == nil || form.fileWork != "" {
+		return
+	}
+	remaining := int64(todo.MaxTaskAttachmentBytes)
+	for _, file := range form.task.Attachments {
+		remaining -= file.Size
+	}
+	apply := func(files []todo.Attachment, err error) {
+		form.fileWork = ""
+		if m.draft != form {
+			return
+		}
+		form.task.Attachments = append(form.task.Attachments, files...)
+		m.report(err, "")
+		if organizePictures {
+			m.queuePastedPictures(form, files)
+		}
+		m.repaint()
+	}
+	if m.application == nil {
+		files, err := readAttachmentPaths(paths, remaining)
+		apply(files, err)
+		return
+	}
+	form.fileWork = "正在读取附件…"
+	m.repaint()
+	paths = slices.Clone(paths)
+	m.workers.Go(func() {
+		files, err := readAttachmentPaths(paths, remaining)
+		m.application.Post(func() { apply(files, err) })
+	})
+}
+
+func readAttachmentPaths(paths []string, remaining int64) ([]todo.Attachment, error) {
+	var files []todo.Attachment
+	var problem error
 	for _, path := range paths {
 		file, err := os.Open(path)
 		if err != nil {
-			m.fail(err)
+			problem = err
 			continue
 		}
 		info, err := file.Stat()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > todo.MaxAttachmentBytes {
 			file.Close()
-			m.fail(fmt.Errorf("%s 需要是 25 MB 以内的文件", filepath.Base(path)))
+			problem = fmt.Errorf("%s 需要是 25 MB 以内的文件", filepath.Base(path))
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(file, todo.MaxAttachmentBytes+1))
+		limit := min(int64(todo.MaxAttachmentBytes), remaining)
+		if info.Size() > limit {
+			file.Close()
+			problem = errors.New("单个附件最多 25 MB，每项任务合计最多 100 MB")
+			continue
+		}
+		data := make([]byte, int(info.Size()))
+		_, err = io.ReadFull(file, data)
+		var extra [1]byte
+		if err == nil {
+			n, probeErr := file.Read(extra[:])
+			switch {
+			case n != 0:
+				err = fmt.Errorf("读取期间「%s」已变化，请重新添加", info.Name())
+			case probeErr != nil && !errors.Is(probeErr, io.EOF):
+				err = probeErr
+			}
+		}
 		file.Close()
 		if err != nil {
-			m.fail(err)
+			problem = err
 			continue
 		}
-		m.addAttachment(form, info.Name(), data)
+		remaining -= int64(len(data))
+		files = append(files, todo.Attachment{Name: info.Name(), Data: data, Size: int64(len(data))})
 	}
+	return files, problem
 }
 
 func (m *model) handleFileDrop(event gfx.FileDropEvent) gfx.EventResult {
@@ -668,7 +794,7 @@ func (m *model) handleFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 	if event.Phase == gfx.FileDropDrop && len(event.Paths) > 0 {
 		wasEditing := m.draft != nil
 		m.newTask()
-		m.addPaths(m.draft, event.Paths)
+		m.addPaths(m.draft, event.Paths, false)
 		if !wasEditing {
 			m.draft.section = "附件"
 		}
@@ -690,9 +816,13 @@ func (m *model) paste(form *taskForm) {
 }
 
 func (m *model) pasteTaskAttachments(form *taskForm) bool {
+	if form.fileWork != "" {
+		return true
+	}
 	first := len(form.task.Attachments)
 	if paths, err := app.ClipboardFiles(); err == nil && len(paths) != 0 {
-		m.addPaths(form, paths)
+		m.addPaths(form, paths, true)
+		return true
 	} else if !app.HasClipboardImage() {
 		return false
 	} else {
@@ -704,13 +834,17 @@ func (m *model) pasteTaskAttachments(form *taskForm) bool {
 		name := "截图-" + time.Now().Format("20060102-150405.000") + ".png"
 		m.addAttachment(form, name, png)
 	}
-	for _, file := range form.task.Attachments[first:] {
+	m.queuePastedPictures(form, form.task.Attachments[first:])
+	return true
+}
+
+func (m *model) queuePastedPictures(form *taskForm, files []todo.Attachment) {
+	for _, file := range files {
 		if file.Size > 0 && isPictureAttachment(file) {
 			form.aiPending = append(form.aiPending, taskAIInput{picture: file})
 		}
 	}
 	m.runTaskAI(form)
-	return true
 }
 
 func (m *model) handleWorkspaceShortcut(compact bool, event gfx.KeyEvent) gfx.EventResult {
@@ -719,7 +853,7 @@ func (m *model) handleWorkspaceShortcut(compact bool, event gfx.KeyEvent) gfx.Ev
 	}
 	if event.Modifiers != keymap.Primary ||
 		m.restoring || m.settingsDraft != nil || m.quick != nil || m.confirmDiscard || m.confirmDelete ||
-		m.draft != nil && (m.draft.aiSetup || m.draft.imageViewer != nil) {
+		m.draft != nil && (m.draft.aiSetup || m.draft.imageViewer != nil || m.draft.fileWork != "") {
 		return gfx.EventResult{}
 	}
 	if m.draft == nil && strings.EqualFold(event.Text, "f") {
@@ -799,7 +933,7 @@ func pasteText(form *taskForm, value string) {
 }
 
 func (m *model) captureSelection() {
-	if m.captureBusy || m.restoring {
+	if m.captureBusy || m.restoring || m.draft != nil && m.draft.fileWork != "" {
 		return
 	}
 	m.captureBusy = true
@@ -807,7 +941,7 @@ func (m *model) captureSelection() {
 		value, source, err := desktop.SelectedText(m.ctx)
 		m.application.Post(func() {
 			m.captureBusy = false
-			if m.restoring {
+			if m.restoring || m.draft != nil && m.draft.fileWork != "" {
 				return
 			}
 			m.closeSettings()

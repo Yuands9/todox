@@ -12,7 +12,7 @@ import (
 
 func (m *model) listManagementActions(c ui.C) {
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-		filter := ui.Button(c.Part("advanced"), "更多筛选").Outline().Small().Tooltip("按项目和交付日期筛选")
+		filter := ui.Button(c.Part("advanced"), "更多筛选").Outline().Height(30).PadX(8).Tooltip("按项目和交付日期筛选")
 		if m.advancedTaskFilterOpen || m.advancedTaskFilter.ProjectID != 0 || m.advancedTaskFilter.Due != "" && m.advancedTaskFilter.Due != todo.DueFilters[0] {
 			filter.Secondary()
 		}
@@ -20,7 +20,7 @@ func (m *model) listManagementActions(c ui.C) {
 			m.advancedTaskFilterOpen = !m.advancedTaskFilterOpen
 			m.namingTaskFilter = false
 		}
-		batch := ui.Button(c.Part("batch"), "批量操作").Outline().Small()
+		batch := ui.Button(c.Part("batch"), "批量操作").Outline().Height(30).PadX(8)
 		if m.batchSelection != nil {
 			batch.Secondary()
 		}
@@ -94,6 +94,32 @@ func (m *model) advancedFilterPanel(c ui.C) {
 	}
 }
 
+func (m *model) activeTaskFilters(c ui.C) {
+	filter := m.advancedTaskFilter
+	var labels []string
+	if filter.ProjectID != 0 {
+		name := m.project(filter.ProjectID).Name
+		if name == "" {
+			name = "已不存在的项目"
+		}
+		labels = append(labels, name)
+	}
+	if filter.Due != "" && filter.Due != todo.DueFilters[0] {
+		labels = append(labels, filter.Due)
+	}
+	if len(labels) == 0 {
+		return
+	}
+	ui.Flow(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+		for _, label := range labels {
+			ui.Text(c.Key(label), label).PadX(8).PadY(3).Radius(6).Background(m.theme.Secondary).FontSize(12)
+		}
+		if ui.Button(c.Part("clear"), "清除筛选").Ghost().Height(28).Clicked() {
+			m.advancedTaskFilter = todo.TaskFilter{}
+		}
+	})
+}
+
 func (m *model) batchTaskPanel(c ui.C, tasks []todo.Task) {
 	ids := make([]int64, 0, len(m.batchSelection))
 	for _, task := range tasks {
@@ -125,8 +151,16 @@ func (m *model) batchTaskPanel(c ui.C, tasks []todo.Task) {
 				c.After(func() { apply("archive", "已批量归档") })
 			}
 		})
-		ui.Row(c.Part("changes")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Flow(c.Part("changes")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.TextField(c.Part("date"), &m.batchDue, "交付日期", "YYYY-MM-DD").Width(128)
+			if ui.Button(c.Part("pick-date"), "选择交付日期").Icon(calendarIcon).IconOnly().Ghost().Size(30, 30).Tooltip("选择交付日期").Clicked() {
+				c.After(func() {
+					dialog := newDateDialog(todo.Task{Due: m.batchDue}, false)
+					dialog.onDate = func(date string) { m.batchDue = date }
+					m.quick = dialog
+					m.repaint()
+				})
+			}
 			if ui.Button(c.Part("schedule"), "改交付日").Outline().Small().Disabled(len(ids) == 0).Clicked() {
 				c.After(func() { apply("schedule", "已批量改期，保留原提醒") })
 			}

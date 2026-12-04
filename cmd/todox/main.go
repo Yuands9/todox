@@ -52,9 +52,18 @@ type model struct {
 	theme                                   gfx.Theme
 	light                                   bool
 	tasks                                   []todo.Task
+	taskRevision                            uint64
+	filteredTasks                           taskViewCache
+	sidebarCounts                           sidebarTaskCounts
+	taskSources                             []string
+	taskSourceStamp                         taskSetStamp
 	phonetic                                map[int64]string
 	cards                                   [2]map[int64]*taskCardState
 	taskLists                               [2]*workspaceTaskList
+	boardTasks                              boardTaskView
+	boardLists                              map[string]*workspaceTaskList
+	calendarTaskView                        calendarTaskView
+	calendarQueueList, calendarDayList      workspaceTaskList
 	listSidebarCollapsed                    bool
 	categories                              []todo.Category
 	categoryFilter                          int64
@@ -94,6 +103,7 @@ type model struct {
 	lastTrashedTask                         int64
 	purgeTaskID                             int64
 	trash                                   []todo.Task
+	trashCount                              int
 	syncFolder                              string
 	syncResult                              todo.SyncResult
 	syncChoice, syncConfirm                 string
@@ -272,6 +282,12 @@ func (m *model) start(application *app.Application) error {
 func (m *model) quit() {
 	if m.restoring {
 		m.fail(errors.New("恢复完成后可退出"))
+		return
+	}
+	if m.draft != nil && m.draft.fileWork != "" {
+		if m.draft.fileWork == savingTask {
+			m.quitPending = true
+		}
 		return
 	}
 	if m.draft != nil && m.draft.dirty() {
@@ -528,6 +544,7 @@ func (m *model) reload() {
 		return
 	}
 	m.tasks, m.stages = tasks, stages
+	m.taskRevision++
 	m.categories = categories
 	m.savedTaskFilters, _ = m.store.SavedTaskFilters()
 	m.calendarFile, _ = m.store.CalendarFile()
@@ -537,6 +554,8 @@ func (m *model) reload() {
 	m.calendarGeneration++
 	if m.filter == "回收站" {
 		m.reloadTrash()
+	} else {
+		m.refreshTrashCount()
 	}
 	if m.category(m.categoryFilter).ID == 0 {
 		m.categoryFilter = 0
@@ -589,12 +608,14 @@ func (m *model) refreshTask(id int64) {
 		}
 		m.tasks = slices.Insert(m.tasks, index, task)
 	}
+	m.taskRevision++
 	m.resizePreview()
 	m.repaint()
 }
 
 func (m *model) forgetTask(id int64) {
 	m.tasks = slices.DeleteFunc(m.tasks, func(task todo.Task) bool { return task.ID == id })
+	m.taskRevision++
 	delete(m.phonetic, id)
 	for _, cards := range m.cards {
 		delete(cards, id)

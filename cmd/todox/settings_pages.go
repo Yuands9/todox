@@ -18,19 +18,32 @@ import (
 type storageUsage struct {
 	todo.StorageDetails
 	ready   bool
+	loading bool
 	problem string
 }
 
 func (m *model) loadStorageUsage(form *settingsForm) {
-	if m.store == nil {
+	if m.store == nil || form.storage.loading {
 		return
 	}
-	details, err := m.store.StorageDetails()
-	form.storage = storageUsage{ready: true, StorageDetails: details}
-	if err != nil {
-		form.storage.problem = err.Error()
+	apply := func(details todo.StorageDetails, err error) {
+		form.storage = storageUsage{ready: true, StorageDetails: details}
+		if err != nil {
+			form.storage.problem = err.Error()
+		}
+		m.repaint()
 	}
+	if m.application == nil {
+		details, err := m.store.StorageDetails()
+		apply(details, err)
+		return
+	}
+	form.storage.loading = true
 	m.repaint()
+	m.workers.Go(func() {
+		details, err := m.store.StorageDetails()
+		m.application.Post(func() { apply(details, err) })
+	})
 }
 
 func (m *model) refreshOpenStorage() {
@@ -63,13 +76,16 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 	if usage.ready {
 		size = storageSize(total)
 	}
+	if usage.loading && !usage.ready {
+		size = "正在统计…"
+	}
 	m.settingsCard(c.Part("usage")).Children(func() {
 		ui.Row(c.Part("usage-heading")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, "TodoX 总占用").FontSize(12).Muted()
+				ui.Text(c, "TodoX 本地占用").FontSize(12).Muted()
 				ui.Text(c, size).FontSize(22).Bold()
 			})
-			if settingsAction(c, "刷新占用").Icon(refreshIcon).Disabled(dir == "" || m.backupBusy || m.restoring).Clicked() {
+			if settingsAction(c, "刷新占用").Icon(refreshIcon).Disabled(dir == "" || m.backupBusy || m.restoring || usage.loading).Clicked() {
 				c.After(func() { m.loadStorageUsage(form) })
 			}
 		})
@@ -98,6 +114,23 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 			c.After(m.compactStorage)
 		}
 	})
+	if usage.SyncFolder != "" {
+		m.settingsCard(c.Part("sync-history")).Children(func() {
+			ui.Row(c.Part("summary")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				settingsCardHeading(c.Part("sync-usage"), "同步文件占用 "+storageSize(usage.SyncHistory), usage.SyncFolder)
+				if settingsAction(c.Part("compact-sync"), "整理同步历史…").Disabled(m.backupBusy || usage.loading || usage.SyncHistory == 0 || m.draft != nil).Clicked() {
+					form.confirmSyncHistory = true
+				}
+			})
+			if form.confirmSyncHistory {
+				detail := fmt.Sprintf("保留最近 %d 层同步快照，其余快照仅保留版本关系。整理后无法从旧快照恢复数据。", todo.SyncHistoryKeep)
+				m.taskConfirmation(c.Part("confirm"), detail, "整理同步历史", func() {
+					form.confirmSyncHistory = false
+					m.compactSyncHistory(usage.SyncFolder)
+				}, func() { form.confirmSyncHistory = false })
+			}
+		})
+	}
 	m.settingRow(c.Part("data"), "应用数据", dir, compact, func() {
 		if settingsAction(c, "打开数据目录").Icon(storageIcon).Disabled(dir == "").Clicked() {
 			c.After(func() { m.report(app.OpenPath(dir), "") })
@@ -139,6 +172,26 @@ func (m *model) storageSettings(c ui.C, form *settingsForm, compact bool) {
 				}).FillWidth().Height(34).Label("备份频率")
 			})
 			m.numberPicker(c.Part("retention"), "保留备份份数", &form.keep, minBackupCopies, maxBackupCopies)
+		})
+	})
+}
+
+func (m *model) compactSyncHistory(folder string) {
+	if m.backupBusy || m.store == nil || m.application == nil || m.draft != nil {
+		return
+	}
+	m.backupBusy = true
+	m.report(nil, "正在整理同步历史…")
+	m.workers.Go(func() {
+		saved, err := m.store.CompactSyncHistory(m.ctx, folder)
+		m.application.Post(func() {
+			m.backupBusy = false
+			message := "没有可整理的同步快照"
+			if saved > 0 {
+				message = "同步文件已减少 " + storageSize(saved)
+			}
+			m.report(err, message)
+			m.refreshOpenStorage()
 		})
 	})
 }

@@ -270,6 +270,12 @@ func (store *Store) TrashedTasks() ([]Task, error) {
 	return store.taskList(taskSummaries + ` WHERE deleted_at>0 ORDER BY deleted_at DESC, id DESC`)
 }
 
+func (store *Store) TrashCount() (int, error) {
+	var count int
+	err := store.db.QueryRow(`SELECT count(*) FROM tasks WHERE deleted_at>0`).Scan(&count)
+	return count, err
+}
+
 func (store *Store) taskList(query string, args ...any) ([]Task, error) {
 	rows, err := store.db.Query(query, args...)
 	if err != nil {

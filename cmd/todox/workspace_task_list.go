@@ -27,6 +27,36 @@ type workspaceTaskList struct {
 	category     int64
 	keys         map[workspaceRowKey]int
 	nextKey      int
+	stamp        taskSetStamp
+	day          string
+	rows         []workspaceRow
+}
+
+func (list *workspaceTaskList) rowKey(key workspaceRowKey) int {
+	if list.keys == nil {
+		list.keys = make(map[workspaceRowKey]int)
+	}
+	if number, found := list.keys[key]; found {
+		return number
+	}
+	number := list.nextKey
+	list.nextKey++
+	list.keys[key] = number
+	return number
+}
+
+func virtualTasks(c ui.C, list *workspaceTaskList, tasks []*todo.Task, height float32, label string, draw func(ui.C, *todo.Task)) *todo.Task {
+	list.state.Key = func(index int) int {
+		return list.rowKey(workspaceRowKey{id: tasks[index].ID})
+	}
+	list.state.Label = func(index int) string { return tasks[index].Title }
+	ui.List(c, &list.state, len(tasks), func(row ui.ListRow) {
+		row.Element.PadBottom(5).Children(func() { draw(row.C, tasks[row.Index]) })
+	}).Label(label).FillWidth().MinWidth(0).Height(height).Scrollbars()
+	if index, ok := list.state.Submitted(); ok && index >= 0 && index < len(tasks) {
+		return tasks[index]
+	}
+	return nil
 }
 
 func (m *model) workspaceTaskRows(c ui.C, tasks []todo.Task, filter, view string, now time.Time, compact bool) {
@@ -58,20 +88,19 @@ func (m *model) drawWorkspaceRows(c ui.C, list *workspaceTaskList, tasks []todo.
 		})
 		return
 	}
-	rows := workspaceRows(tasks, list.filter, list.view, now)
+	stamp, day := taskStamp(tasks, m.taskRevision), now.Format(todo.DateLayout)
+	if list.stamp != stamp || list.day != day {
+		list.stamp, list.day = stamp, day
+		list.rows = workspaceRows(tasks, list.filter, list.view, now)
+	}
+	rows := list.rows
 	list.state.Key = func(index int) int {
 		row := rows[index]
 		key := workspaceRowKey{label: row.label}
 		if row.task != nil {
 			key.id = row.task.ID
 		}
-		if number, found := list.keys[key]; found {
-			return number
-		}
-		number := list.nextKey
-		list.nextKey++
-		list.keys[key] = number
-		return number
+		return list.rowKey(key)
 	}
 	list.state.Label = func(index int) string {
 		row := rows[index]
@@ -84,19 +113,16 @@ func (m *model) drawWorkspaceRows(c ui.C, list *workspaceTaskList, tasks []todo.
 		content := rows[row.Index]
 		row.Element.PadBottom(8).Children(func() {
 			if content.task != nil {
+				var checked *bool
 				if window == workbenchCards && list.view == "列表" && m.batchSelection != nil {
 					id := content.task.ID
-					checked := m.batchSelection[id]
+					checked = m.batchSelection[id]
 					if checked == nil {
 						checked = new(bool)
 						m.batchSelection[id] = checked
 					}
-					if ui.Checkbox(row.C.Part("select"), checked, "选择 "+content.task.Title).Changed() {
-						row.C.After(m.repaint)
-					}
-					return
 				}
-				m.taskCard(row.C, *content.task, window, false)
+				m.taskCard(row.C, *content.task, window, false, checked)
 				return
 			}
 			color := m.theme.MutedForeground

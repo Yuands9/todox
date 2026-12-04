@@ -60,6 +60,9 @@ func (m *model) attachmentsView(c ui.C, form *taskForm) {
 }
 
 func (m *model) removeTaskAttachment(form *taskForm, index int) {
+	if form.fileWork != "" {
+		return
+	}
 	attachment := form.task.Attachments[index]
 	form.task.Attachments = slices.Delete(form.task.Attachments, index, index+1)
 	delete(form.attachmentImages, imageKey(attachment))
@@ -130,7 +133,7 @@ func (m *model) attachmentImageCard(c ui.C, form *taskForm, attachment todo.Atta
 func (m *model) attachmentPreview(form *taskForm, attachment todo.Attachment, target image.Point) attachmentPreview {
 	key := imageKey(attachment)
 	cached := form.attachmentImages[key]
-	if cached.target == target || form.imageViewer != nil {
+	if cached.target == target || form.imageViewer != nil || form.fileWork != "" {
 		return cached
 	}
 	taskID := form.task.ID

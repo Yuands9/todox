@@ -84,7 +84,7 @@ func TestWorkspaceInboxTodaySuggestionsAndSubtaskScheduling(t *testing.T) {
 }
 
 func TestWorkbenchCanSelectTasksForBatchOperations(t *testing.T) {
-	m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部", tasks: []todo.Task{{ID: 1, Title: "整理会议纪要"}, {ID: 2, Title: "回邮件"}}}
+	m := &model{theme: seriesTheme(false), tab: "列表", filter: "全部", tasks: []todo.Task{{ID: 1, Title: "整理会议纪要", Due: "2030-03-12"}, {ID: 2, Title: "回邮件"}}}
 	page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
 	session, err := headless.Open(ui.Configure(page, app.Config{Width: 1040, Height: 660}), nil, headless.Options{})
 	if err != nil {
@@ -94,6 +94,9 @@ func TestWorkbenchCanSelectTasksForBatchOperations(t *testing.T) {
 	if err := session.ClickLabel("button:批量操作"); err != nil {
 		t.Fatal(err)
 	}
+	if !session.HasText("2030-03-12") {
+		t.Fatal("batch selection hides the original due date")
+	}
 	if err := session.ClickLabel("选择 整理会议纪要"); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +105,69 @@ func TestWorkbenchCanSelectTasksForBatchOperations(t *testing.T) {
 	}
 	if selected := m.batchSelection[2]; selected == nil || *selected {
 		t.Fatal("a different task was selected")
+	}
+}
+
+func TestTrashCountOnWorkspaceLoad(t *testing.T) {
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	id, err := store.Save(todo.Task{Title: "准备清单"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.TrashTask(id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := &model{store: store, filter: "全部", tab: "列表"}
+	m.reload()
+	if m.trashCount != 1 || len(m.trash) != 0 {
+		t.Fatalf("startup counts trash without loading its rows: count=%d rows=%d", m.trashCount, len(m.trash))
+	}
+	m.restoreTrashTask(id)
+	if m.trashCount != 0 {
+		t.Fatalf("restored task still counted in the trash: %d", m.trashCount)
+	}
+}
+
+func TestLargeBoardAndCalendarVirtualizeTaskControls(t *testing.T) {
+	now := time.Now()
+	tasks := make([]todo.Task, 1500)
+	for i := range tasks {
+		tasks[i] = todo.Task{ID: int64(i + 1), Title: fmt.Sprintf("虚拟任务 %04d", i), Due: now.Format(todo.DateLayout)}
+	}
+	for _, view := range []string{"看板", "日历"} {
+		t.Run(view, func(t *testing.T) {
+			m := &model{theme: seriesTheme(false), tab: view, filter: "全部", tasks: tasks, calendarMonth: now, calendarDay: now}
+			page := ui.NewPage(ui.PageConfig{Theme: &m.theme, Styles: &controlStyles, View: func(c ui.C) { m.page(c, false) }})
+			session, err := headless.Open(ui.Configure(page, app.Config{Width: 1040, Height: 700}), nil, headless.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			if err := session.Frame(); err != nil {
+				t.Fatal(err)
+			}
+			if count := len(m.cards[workbenchCards]); count == 0 || count >= 80 {
+				t.Fatalf("rendered %d task cards for %d tasks", count, len(tasks))
+			}
+			if view == "日历" && (len(m.dragTaskIDs) == 0 || len(m.dragTaskIDs) >= 80) {
+				t.Fatalf("rendered %d draggable queue rows", len(m.dragTaskIDs))
+			}
+		})
+	}
+}
+
+func TestTodayCacheRefreshesWhenFollowUpBecomesDue(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.Local)
+	m := &model{tab: "列表", filter: "今日", tasks: []todo.Task{{ID: 1, ProjectFollowUp: true, ReminderAt: now.Add(time.Minute).Unix()}}}
+	if tasks := m.visibleTasks("今日", now); len(tasks) != 0 {
+		t.Fatalf("future follow-up is already visible: %+v", tasks)
+	}
+	if tasks := m.visibleTasks("今日", now.Add(time.Minute)); len(tasks) != 1 {
+		t.Fatalf("follow-up did not appear when due: %+v", tasks)
 	}
 }
 
@@ -519,7 +585,7 @@ func TestTaskCardsKeepStatusStageAndArchiveLabels(t *testing.T) {
 		page := ui.NewPage(ui.PageConfig{Theme: &m.theme, View: func(c ui.C) {
 			ui.Column(c).FillWidth().Children(func() {
 				for _, task := range tasks {
-					m.taskCard(c.KeyInt(int(task.ID)), task, panelCards, false)
+					m.taskCard(c.KeyInt(int(task.ID)), task, panelCards, false, nil)
 				}
 			})
 		}})

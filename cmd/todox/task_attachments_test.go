@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-
 	"image"
 	"image/color"
 	"image/png"

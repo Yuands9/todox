@@ -49,6 +49,7 @@ type settingsForm struct {
 	aiProfile, aiOriginal             todo.AIProfile
 	aiReturnTask                      *taskForm
 	storage                           storageUsage
+	confirmSyncHistory                bool
 	expandedRelease                   string
 	releaseNotes                      uimarkdown.State
 	aboutCopied                       bool

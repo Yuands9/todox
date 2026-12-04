@@ -38,6 +38,7 @@ type SyncResult struct {
 }
 
 const syncSettingsKey = "sync_folder"
+const syncDirectoryName = "TodoX-sync"
 
 func (store *Store) SyncFolder() (string, error) {
 	var state syncState
@@ -59,7 +60,7 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return SyncResult{}, errors.New("请选择可访问的同步文件夹")
 	}
-	directory := filepath.Join(root, "TodoX-sync")
+	directory := filepath.Join(root, syncDirectoryName)
 	if err := os.Mkdir(directory, 0700); err != nil && !os.IsExist(err) {
 		return SyncResult{}, err
 	}
@@ -101,20 +102,12 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 		if choice != "" {
 			head = revisions[choice]
 		}
-		incoming, err := store.PrepareRestore(ctx, filepath.Join(directory, head.ID+".zip"))
+		incoming, err := store.prepareSyncRevision(ctx, directory, head)
 		if err != nil {
 			return SyncResult{}, err
 		}
 		defer incoming.Close()
-		database, err := openDatabase(incoming.path, "ro")
-		if err != nil {
-			return SyncResult{}, err
-		}
-		hash, err := syncFingerprint(ctx, database)
-		database.Close()
-		if err != nil || hash != head.Hash {
-			return SyncResult{}, errors.New("共享版本校验失败，请等待网盘下载完成后重试")
-		}
+		hash := head.Hash
 		if len(heads) > 1 {
 			head, err = store.publishSync(ctx, directory, incoming.path, hash, parents)
 			if err != nil {
@@ -145,6 +138,25 @@ func (store *Store) Sync(ctx context.Context, folder, choice string) (SyncResult
 		return SyncResult{}, err
 	}
 	return SyncResult{Message: message}, store.SetJSON(syncSettingsKey, syncState{Folder: root, Head: head.ID, Hash: head.Hash})
+}
+
+func (store *Store) prepareSyncRevision(ctx context.Context, directory string, revision SyncRevision) (*Restore, error) {
+	incoming, err := store.PrepareRestore(ctx, filepath.Join(directory, revision.ID+".zip"))
+	if err != nil {
+		return nil, err
+	}
+	database, err := openDatabase(incoming.path, "ro")
+	if err != nil {
+		incoming.Close()
+		return nil, err
+	}
+	hash, err := syncFingerprint(ctx, database)
+	database.Close()
+	if err != nil || hash != revision.Hash {
+		incoming.Close()
+		return nil, errors.New("共享版本校验失败，请等待网盘下载完成后重试")
+	}
+	return incoming, nil
 }
 
 func (store *Store) localSyncFingerprint(ctx context.Context) (string, error) {
@@ -225,6 +237,10 @@ func readSyncRevisions(directory string) (map[string]SyncRevision, []SyncRevisio
 	var heads []SyncRevision
 	for id, revision := range revisions {
 		if !used[id] {
+			info, err := os.Stat(filepath.Join(directory, id+".zip"))
+			if err != nil || info.Size() <= retiredSyncArchiveSize {
+				return nil, nil, errors.New("最新同步版本尚未下载完成，请等待网盘同步后重试")
+			}
 			heads = append(heads, revision)
 		}
 	}

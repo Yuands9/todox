@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -150,6 +151,89 @@ func TestSyncAttachmentHashMatchesEarlierVersion(t *testing.T) {
 	previous := testSyncAttachmentDigest(t, store, false)
 	if current := testSyncAttachmentDigest(t, store, true); !bytes.Equal(current, previous) {
 		t.Fatalf("streaming digest %x differs from the older encoding %x", current, previous)
+	}
+}
+
+func TestCompactSyncHistoryKeepsRecentSnapshotsAndOfflineParents(t *testing.T) {
+	ctx, folder := context.Background(), t.TempDir()
+	first, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	sync := func(store *Store, choice string) SyncResult {
+		t.Helper()
+		result, err := store.Sync(ctx, folder, choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	now := time.Now()
+	if _, err := first.Save(Task{Title: "共享附件", Attachments: []Attachment{{Name: "example.txt", Data: []byte("样本附件")}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	sync(first, "")
+	initial := sync(second, "").Heads[0]
+	sync(second, initial.ID)
+	for _, name := range []string{"新任务一", "新任务二", "新任务三", "新任务四"} {
+		if _, err := first.Save(Task{Title: name}, now); err != nil {
+			t.Fatal(err)
+		}
+		sync(first, "")
+	}
+	before, err := syncHistorySize(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freed, err := first.CompactSyncHistory(ctx, folder)
+	if err != nil || freed <= 0 {
+		t.Fatalf("freed=%d, err=%v", freed, err)
+	}
+	after, err := syncHistorySize(folder)
+	if err != nil || before-after != freed {
+		t.Fatalf("unexpected sync size: before=%d after=%d freed=%d err=%v", before, after, freed, err)
+	}
+	dir := filepath.Join(folder, syncDirectoryName)
+	revisions, heads, err := readSyncRevisions(dir)
+	if err != nil || len(revisions) != 5 || len(heads) != 1 || revisions[initial.ID].ID == "" {
+		t.Fatalf("sync graph changed: revisions=%d heads=%d err=%v", len(revisions), len(heads), err)
+	}
+	full := 0
+	for id := range revisions {
+		info, err := os.Stat(filepath.Join(dir, id+".zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > retiredSyncArchiveSize {
+			full++
+		}
+	}
+	if full != SyncHistoryKeep {
+		t.Fatalf("retained %d complete archives", full)
+	}
+	if freed, err := first.CompactSyncHistory(ctx, folder); err != nil || freed != 0 {
+		t.Fatalf("repeating history cleanup: %d, %v", freed, err)
+	}
+	if _, err := second.Save(Task{Title: "从旧版本离线新增"}, now); err != nil {
+		t.Fatal(err)
+	}
+	conflict := sync(second, "")
+	if len(conflict.Heads) != 2 {
+		t.Fatalf("offline edits should still create a conflict: %+v", conflict)
+	}
+	if _, err := first.CompactSyncHistory(ctx, folder); err == nil {
+		t.Fatal("history cleanup should wait until the conflict is resolved")
+	}
+	sync(second, heads[0].ID)
+	tasks, err := second.Tasks()
+	if err != nil || len(tasks) != 5 {
+		t.Fatalf("receiving the current full snapshot: tasks=%d err=%v", len(tasks), err)
 	}
 }
 

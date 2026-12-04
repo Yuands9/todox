@@ -23,7 +23,7 @@ type taskCardState struct {
 	more, due, reminder bool
 }
 
-func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
+func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool, selected *bool) {
 	cards := m.cards[window]
 	if cards == nil {
 		cards = make(map[int64]*taskCardState)
@@ -49,6 +49,13 @@ func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
 			ui.Column(c.Part("category-color")).Absolute().Left(6).Top(9).Bottom(9).Width(3).Radius(2).Background(gfx.RGB24(category.Color))
 		}
 		ui.Row(c.Key("title")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
+			if selected != nil {
+				if ui.Checkbox(c.Part("batch"), selected, "").Label("选择 " + task.Title).Changed() {
+					c.After(m.repaint)
+				}
+				ui.Text(c.Part("name"), task.Title).Grow(1).MinWidth(0).Height(27).PadX(4).Bold().Ellipsis().EllipsisTooltip(true)
+				return
+			}
 			m.cardCheck(c.Key("check"), task)
 			title := ui.Text(c.Key("name"), task.Title).Grow(1).MinWidth(0).Height(27).PadX(4).
 				Radius(6).Bold().Ellipsis().EllipsisTooltip(true).
@@ -77,13 +84,13 @@ func (m *model) taskCard(c ui.C, task todo.Task, window int, narrow bool) {
 			metadata = ui.Flow
 		}
 		metadata(c.Key("meta")).FillWidth().PadLeft(3).Gap(4).Items(ui.Center).Children(func() {
-			m.cardMetadata(c, task, state, window, narrow, category.Name)
+			m.cardMetadata(c, task, state, window, narrow, category.Name, selected != nil)
 		})
 	})
 	if _, paths := state.drop.Dropped(); len(paths) != 0 {
 		m.openCardTask(task.ID, window, "附件")
 		if m.draft != nil && m.draft.task.ID == task.ID {
-			m.addPaths(m.draft, paths)
+			m.addPaths(m.draft, paths, false)
 		}
 	}
 }
@@ -123,7 +130,7 @@ func (m *model) taskStateBadge(c ui.C, state todo.State) {
 	})
 }
 
-func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool, category string) {
+func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, window int, narrow bool, category string, selecting bool) {
 	m.taskStateBadge(c.Key("state"), task.State)
 	if category != "" {
 		ui.Text(c.Part("category-name"), category).MaxWidth(76).MinWidth(0).FontSize(12).Muted().
@@ -148,7 +155,7 @@ func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, windo
 				due = date.Format("01-02")
 			}
 		}
-		if task.Archived || task.State == todo.Done {
+		if task.Archived || task.State == todo.Done || selecting {
 			ui.Text(c.Key("date"), due).PadX(4).FontSize(12).Muted()
 		} else {
 			chip := m.cardChip(c.Key("due"), due, calendarIcon, "交付日期 "+task.Due)
@@ -163,6 +170,12 @@ func (m *model) cardMetadata(c ui.C, task todo.Task, state *taskCardState, windo
 				m.dueMenu(c, menu, task, window)
 			})
 		}
+	}
+	if selecting {
+		if task.Source != "" {
+			ui.Text(c.Part("source"), task.Source).MinWidth(0).FontSize(12).Muted().Ellipsis()
+		}
+		return
 	}
 	if label := task.TimeBlock(); label != "" && task.State != todo.Done {
 		if m.tab != "日历" || task.ScheduledDay() != m.calendarDay.Format(todo.DateLayout) {

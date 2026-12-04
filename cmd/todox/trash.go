@@ -8,8 +8,16 @@ func (m *model) reloadTrash() {
 	tasks, err := m.store.TrashedTasks()
 	if m.report(err, "") {
 		m.trash = tasks
+		m.trashCount = len(tasks)
 	}
 	m.repaint()
+}
+
+func (m *model) refreshTrashCount() {
+	count, err := m.store.TrashCount()
+	if m.report(err, "") {
+		m.trashCount = count
+	}
 }
 
 func (m *model) restoreTrashTask(id int64) {

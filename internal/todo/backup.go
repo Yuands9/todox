@@ -59,7 +59,8 @@ func (store *Store) StorageUsage() (database, backups int64, err error) {
 }
 
 type StorageDetails struct {
-	Database, Backups, Attachments, Reclaimable int64
+	Database, Backups, Attachments, Reclaimable, SyncHistory int64
+	SyncFolder                                               string
 }
 
 func (store *Store) StorageDetails() (StorageDetails, error) {
@@ -71,7 +72,12 @@ func (store *Store) StorageDetails() (StorageDetails, error) {
 			(SELECT freelist_count FROM pragma_freelist_count) *
 			(SELECT page_size FROM pragma_page_size)
 	`).Scan(&details.Attachments, &details.Reclaimable)
-	return details, errors.Join(err, queryErr)
+	var syncErr error
+	details.SyncFolder, syncErr = store.SyncFolder()
+	if syncErr == nil {
+		details.SyncHistory, syncErr = syncHistorySize(details.SyncFolder)
+	}
+	return details, errors.Join(err, queryErr, syncErr)
 }
 
 func (store *Store) CompactStorage(ctx context.Context) error {
