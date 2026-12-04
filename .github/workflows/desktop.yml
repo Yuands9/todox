@@ -14,13 +14,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm, macos-15, macos-15-intel]
+        os: [windows-2025, windows-11-arm, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: 3063af483aa228eb8c3b57b0adc633cd38831e8f
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
