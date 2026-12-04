@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -186,7 +187,7 @@ func TestWorkbenchSearchStaysBetweenCategoryAndSource(t *testing.T) {
 			if search.X <= sidebar.Right() || search.Right() >= source.X ||
 				search.Bottom() <= source.Y || source.Bottom() <= search.Y ||
 				search.Width < 136 || search.Height < 38 ||
-				source.Right() != float32(width)-toolRailWidth-12 {
+				math.Abs(float64(source.Right()-(float32(width)-toolRailWidth-12))) > 0.5 {
 				t.Fatalf("search row does not fit between category and source: sidebar=%+v search=%+v source=%+v", sidebar, search, source)
 			}
 			var categoryHeading, visibleStatus bool

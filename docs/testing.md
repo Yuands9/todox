@@ -65,7 +65,7 @@ Mac 默认使用临时签名，可以从 GitHub 或 CNB 分发。确认安装包
 
 运行 `scripts/test-macos-ui.sh` 复用 Windows 和 Mac 的 Viva 界面测试，覆盖工作台切换、搜索、分类操作、任务编辑与浮球外观。发布验证还会从下载的 Mac ZIP 启动应用，检查工作台窗口实际出现在桌面上，并确认隔离目录中创建了有效的 SQLite 数据库。
 
-本次在 Apple Silicon、macOS 13.5、Go 1.26.11 上使用独立数据目录实测：
+以下为迁移到共用 Viva 界面之前，在 Apple Silicon、macOS 13.5、Go 1.26.11 上使用独立数据目录得到的历史数据。
 
 | 场景 | 观测结果 |
 | --- | --- |
