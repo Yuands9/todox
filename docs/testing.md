@@ -52,12 +52,12 @@ Remove-Item Env:TODOX_PREVIEW_DESKTOP_TEST
 
 ## 发布复核
 
-1. 对同一份源码运行 Windows x64、Windows ARM64、macOS Apple 芯片和 macOS Intel 的全量测试。`release/v*` 的 CI 构建正式包、上传并重新下载，再从 ZIP 解压并启动，确认能创建数据库。Mac 同时验证原生架构、公证票据和 Gatekeeper 评估。
+1. 对同一份源码运行 Windows x64、Windows ARM64、macOS Apple 芯片和 macOS Intel 的全量测试。`release/v*` 的 CI 构建正式包、上传并重新下载，再从 ZIP 解压并启动，确认能创建数据库。Mac 测试模拟应用支持目录无法创建的情形，并核对备用目录可以写入和再次读取 SQLite 数据。启用 Developer ID 签名时，CI 还验证公证票据和 Gatekeeper 评估。
 2. 核对两个 Windows ZIP 内的 EXE 分别与各自单独 EXE 的 SHA-256 一致，并在本地记录所有正式包的大小和 SHA-256。
 3. GitHub 和 CNB 使用同一发行标签，上传 `TodoX.exe`、`TodoX-arm64.exe`、`TodoX-windows-x64.zip`、`TodoX-windows-arm64.zip`、`TodoX-macos-arm64.zip` 和 `TodoX-macos-amd64.zip`。Preview 和 `SHA256SUMS.txt` 留在本地。公开发行后从两处重新下载，核对附件的文件名、大小和 SHA-256，再在 GitHub 不可访问时验证 CNB 的版本检查与下载。
 4. 文档和测试可在发布后向 `main` 提交。已发布的标签用于定位对应二进制源码。
 
-Mac 正式发行需要 Developer ID Application 签名和 Apple 公证。CI 从 GitHub Actions secrets 读取 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_NOTARY_API_KEY_BASE64`、`APPLE_NOTARY_KEY_ID` 和 `APPLE_NOTARY_ISSUER_ID`。缺少这些配置时仍可以验证程序启动，Gatekeeper 检查不会通过。Mac 本地可用 `TODOX_MAC_SIGN_IDENTITY` 和 `TODOX_MAC_NOTARY_PROFILE` 指定已配置的签名身份和 `notarytool` 钥匙串配置。
+Mac 默认使用临时签名，可以从 GitHub 或 CNB 分发。确认安装包来自项目发行页后，用户可在「系统设置 → 隐私与安全性」中按 macOS 提示选择「仍要打开」。启用 Developer ID Application 签名和 Apple 公证时，CI 从 GitHub Actions secrets 读取 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_NOTARY_API_KEY_BASE64`、`APPLE_NOTARY_KEY_ID` 和 `APPLE_NOTARY_ISSUER_ID`。Mac 本地可用 `TODOX_MAC_SIGN_IDENTITY` 和 `TODOX_MAC_NOTARY_PROFILE` 指定已配置的签名身份和 `notarytool` 钥匙串配置。
 
 ## macOS 验证
 

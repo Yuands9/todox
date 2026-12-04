@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
+
+	"todox/internal/todo"
 )
 
 func TestMacDataRootUsesAccountHome(t *testing.T) {
@@ -40,8 +43,27 @@ func TestMacDataRootRecoversFromDeniedParent(t *testing.T) {
 	}
 	for _, name := range []string{"TodoX", "TodoX-Preview"} {
 		want := filepath.Join(home, ".local", "share", name)
-		if got, err := macTodoXDataRoot(home, name); got != want || err != nil {
+		got, err := macTodoXDataRoot(home, name)
+		if got != want || err != nil {
 			t.Fatalf("%s alternate data location = %q, %v", name, got, err)
+		}
+		store, err := todo.Open(got)
+		if err != nil {
+			t.Fatalf("%s cannot open a database in the fallback directory: %v", name, err)
+		}
+		id, saveErr := store.Save(todo.Task{Title: "fallback startup"}, time.Now())
+		closeErr := store.Close()
+		if saveErr != nil || closeErr != nil {
+			t.Fatalf("%s cannot write to the fallback database: %v, %v", name, saveErr, closeErr)
+		}
+		reopened, err := todo.Open(got)
+		if err != nil {
+			t.Fatalf("%s cannot reopen the fallback database: %v", name, err)
+		}
+		item, readErr := reopened.Task(id)
+		closeErr = reopened.Close()
+		if item.Title != "fallback startup" || readErr != nil || closeErr != nil {
+			t.Fatalf("%s cannot read the saved task after reopening: %q, %v, %v", name, item.Title, readErr, closeErr)
 		}
 	}
 	if err := os.Chmod(support, 0700); err != nil {

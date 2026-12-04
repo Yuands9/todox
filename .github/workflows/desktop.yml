@@ -42,10 +42,15 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
-          if [[ -z "$APPLE_CERTIFICATE_P12_BASE64" || -z "$APPLE_CERTIFICATE_PASSWORD" || -z "$APPLE_NOTARY_API_KEY_BASE64" || -z "$APPLE_NOTARY_KEY_ID" || -z "$APPLE_NOTARY_ISSUER_ID" ]]; then
-            echo 'Developer ID or notarization credentials are missing. Native startup can be tested, but this package cannot pass the distribution check.'
+          if [[ -z "$APPLE_CERTIFICATE_P12_BASE64$APPLE_CERTIFICATE_PASSWORD$APPLE_NOTARY_API_KEY_BASE64$APPLE_NOTARY_KEY_ID$APPLE_NOTARY_ISSUER_ID" ]]; then
+            echo 'Using an ad-hoc signature. Opening a browser download may require approval in macOS Privacy & Security.'
             exit 0
           fi
+          : "${APPLE_CERTIFICATE_P12_BASE64:?Signing certificate is required}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Signing certificate password is required}"
+          : "${APPLE_NOTARY_API_KEY_BASE64:?Notary API private key is required}"
+          : "${APPLE_NOTARY_KEY_ID:?Notary API key ID is required}"
+          : "${APPLE_NOTARY_ISSUER_ID:?Notary API issuer ID is required}"
           umask 077
           signing_dir=$(mktemp -d "$RUNNER_TEMP/todox-signing.XXXXXX")
           trap 'rm -f "$signing_dir/certificate.p12" "$signing_dir/AuthKey.p8"' EXIT
@@ -178,7 +183,7 @@ jobs:
           echo 'TodoX did not start from its release archive and initialize its database' >&2
           exit 1
       - name: Verify the downloaded Mac application passes Gatekeeper
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/heads/release/')
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/heads/release/') && env.TODOX_MAC_SIGN_IDENTITY != ''
         shell: bash
         run: |
           set -euo pipefail
